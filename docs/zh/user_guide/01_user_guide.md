@@ -260,7 +260,7 @@ trace_core*.json 文件为标准 Chrome Tracing JSON，建议优先使用 Perfet
 |字段名|字段含义|
 |---|---|
 |Scalar|标量运算单元。|
-|Vector|向量运算单元。
+|Vector|向量运算单元。|
 |Cube|矩阵乘运算单元。|
 |MTE1|数据搬运流水，数据搬运方向为：L1 ->{L0A/L0B, UBUF}。|
 |MTE2|数据搬运流水，数据搬运方向为：{DDR/GM, L2} ->{L1, L0A/B, UBUF}。|
