@@ -22,7 +22,7 @@ import subprocess
 import threading
 from collections import deque
 from dataclasses import dataclass
-from time import time
+from time import sleep, time
 from typing import Optional
 
 from npusim.core.public.comm import print_error, print_info
@@ -59,6 +59,24 @@ def _write_log_marker(tee_fp, tee_lock, message: str) -> None:
         pass
 
 
+def _group_alive(pgid) -> bool:
+    """检查进程组内是否仍有可寻址进程。
+
+    killpg(pgid, 0) 成功视为存活；EPERM（组内有进程但当前用户无权发信号）同样
+    视为存活；其余 OSError（EINVAL 等，正常路径不可达）一律视为不存在，避免空
+    转到宽限截止、掩盖真实错误。
+    """
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def _terminate_process_group(process, timeout=5.0):
     try:
         pgid = os.getpgid(process.pid)
@@ -75,10 +93,27 @@ def _terminate_process_group(process, timeout=5.0):
         except ProcessLookupError:
             return
 
+    # 宽限期内持续观察：组长退出不代表整个进程组已终止（issue #93），
+    # 组内仍有存活进程时等待到宽限期截止，再对全组升级 SIGKILL。
+    # 尚未被回收的僵尸组员也会被 killpg(0) 计为存活：其父进程要么已死（init/
+    # subreaper 会立即回收，窗口毫秒级），要么仍在组内（随组一并 SIGKILL），
+    # 最坏只是多等到宽限截止，不会挂起。
+    # 宽限期内的 Ctrl-C 不等待剩余宽限、也不跳过强杀，而是立即升级 SIGKILL；
+    # 超时/中断结果均由调用方上报，此处保证进程组必然被完整清理。
+    deadline = time() + timeout
     try:
-        process.wait(timeout=timeout)
-        return
-    except subprocess.TimeoutExpired:
+        while True:
+            remaining = deadline - time()
+            if remaining <= 0:
+                break
+            try:
+                process.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                break
+            if pgid is None or not _group_alive(pgid):
+                return
+            sleep(min(0.2, max(0.0, deadline - time())))
+    except KeyboardInterrupt:
         pass
 
     if pgid is None:
@@ -87,6 +122,8 @@ def _terminate_process_group(process, timeout=5.0):
         try:
             os.killpg(pgid, signal.SIGKILL)
         except ProcessLookupError:
+            pass
+        except OSError:
             pass
     process.wait()
 
