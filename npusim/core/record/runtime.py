@@ -278,48 +278,61 @@ def cc_swap_hccl(env: dict, soc_version: str):
         return None
     fwk_target = lib_dir / "libhccl_fwk.so"
     handles = []
-    for target in (fwk_target, lib_dir / "libhccl.so"):
-        if not target.exists():
-            # e.g. cann-9.2.0 ships no libhccl.so: create a fresh symlink
-            # and remove it again on restore.
+    try:
+        for target in (fwk_target, lib_dir / "libhccl.so"):
+            if not target.exists() and not target.is_symlink():
+                # e.g. cann-9.2.0 ships no libhccl.so: create a fresh symlink
+                # and remove it again on restore.
+                target.symlink_to(str(mock_so))
+                handles.append({"target": target, "created": True})
+                continue
+            orig = None
+            if target.is_symlink():
+                orig = os.readlink(target)
+                target.unlink()
+            else:
+                os.rename(str(target), str(target) + ".ccbak")
+            # Record the backup before creating the new link: if symlink_to
+            # fails here, the caller still has nothing to restore
+            # (cc_swap_hccl never returns), so roll back in the except path.
+            handles.append({"target": target, "orig": orig})
             target.symlink_to(str(mock_so))
-            handles.append({"target": target, "created": True})
-            continue
-        orig = None
-        if target.is_symlink():
-            orig = os.readlink(target)
-            target.unlink()
-        else:
-            os.rename(str(target), str(target) + ".ccbak")
-        target.symlink_to(str(mock_so))
-        handles.append({"target": target, "orig": orig})
+    except Exception:
+        cc_restore_hccl(handles)
+        raise
     return handles
 
 
 def cc_restore_hccl(handles) -> None:
-    """Restore the real-CANN HCCL entries after the sim."""
+    """Restore the real-CANN HCCL entries after the sim.
+
+    Handles are restored in reverse order. A target whose link creation
+    failed (missing on disk, backup still present as ``.ccbak``) is restored
+    from its backup as well, so a partial swap leaves no lost library.
+    """
     if not handles:
         return
-    for handle in handles:
+    for handle in reversed(handles):
         target = handle["target"]
-        if handle.get("created"):
+        try:
+            if handle.get("created"):
+                if target.is_symlink():
+                    target.unlink()
+                continue
+            orig = handle["orig"]
             if target.is_symlink():
                 target.unlink()
-            continue
-        orig = handle["orig"]
-        if not target.is_symlink():
-            continue
-        target.unlink()
-        if orig is None:
-            bak = str(target) + ".ccbak"
-            if Path(bak).exists():
-                shutil.copy2(bak, str(target))
-                try:
-                    Path(bak).unlink()
-                except FileNotFoundError:
-                    pass
-        else:
-            target.symlink_to(orig)
+            elif target.exists():
+                # Unexpected regular file; do not clobber it.
+                continue
+            if orig is None:
+                bak = Path(str(target) + ".ccbak")
+                if bak.exists():
+                    os.replace(str(bak), str(target))
+            else:
+                target.symlink_to(orig)
+        except Exception as e:
+            print_error(f"Failed to restore HCCL entry {target}: {e}")
 
 
 def build_execution_env(

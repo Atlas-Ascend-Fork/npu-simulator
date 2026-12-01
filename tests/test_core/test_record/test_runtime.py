@@ -97,6 +97,59 @@ class RecordRuntimeTests(unittest.TestCase):
             self.assertEqual(env["TASK_QUEUE_ENABLE"], "0")
 
 
+class CcSwapHcclTests(unittest.TestCase):
+    def test_swap_then_restore_round_trip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, lib_dir = self._make_toolkit(tmp)
+            handles = runtime_mod.cc_swap_hccl(env, "Ascend950")
+            self.assertIsNotNone(handles)
+            self.assertTrue((lib_dir / "libhccl_fwk.so").is_symlink())
+            self.assertTrue((lib_dir / "libhccl.so").is_symlink())
+
+            runtime_mod.cc_restore_hccl(handles)
+
+            self.assertEqual((lib_dir / "libhccl_fwk.so").read_text(), "real_fwk")
+            self.assertEqual((lib_dir / "libhccl.so").read_text(), "real_hccl")
+            self.assertFalse((lib_dir / "libhccl_fwk.so.ccbak").exists())
+            self.assertFalse((lib_dir / "libhccl.so.ccbak").exists())
+
+    def test_partial_swap_failure_rolls_back_modified_libs(self):
+        """回归 #95：第二个链接创建失败时逆序恢复已改动的原库并保留原异常。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            env, lib_dir = self._make_toolkit(tmp)
+            real_symlink_to = Path.symlink_to
+            calls = 0
+
+            def flaky_symlink_to(self, target, *args, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    raise PermissionError("denied")
+                return real_symlink_to(self, target, *args, **kwargs)
+
+            with patch.object(Path, "symlink_to", flaky_symlink_to):
+                with self.assertRaises(PermissionError):
+                    runtime_mod.cc_swap_hccl(env, "Ascend950")
+
+            self.assertEqual((lib_dir / "libhccl_fwk.so").read_text(), "real_fwk")
+            self.assertEqual((lib_dir / "libhccl.so").read_text(), "real_hccl")
+            self.assertFalse((lib_dir / "libhccl_fwk.so").is_symlink())
+            self.assertFalse((lib_dir / "libhccl.so").is_symlink())
+            self.assertFalse((lib_dir / "libhccl_fwk.so.ccbak").exists())
+            self.assertFalse((lib_dir / "libhccl.so.ccbak").exists())
+
+    def _make_toolkit(self, tmp):
+        toolkit = Path(tmp) / "toolkit"
+        lib_dir = toolkit / "aarch64-linux" / "lib64"
+        lib_dir.mkdir(parents=True)
+        (lib_dir / "libhccl_fwk.so").write_text("real_fwk", encoding="utf-8")
+        (lib_dir / "libhccl.so").write_text("real_hccl", encoding="utf-8")
+        mock = toolkit / "tools/simulator/dav_3510/camodel/libhccl_fwk_camodel.so"
+        mock.parent.mkdir(parents=True)
+        mock.write_text("mock", encoding="utf-8")
+        return {"ASCEND_TOOLKIT_HOME": str(toolkit)}, lib_dir
+
+
 class RuntimeDirsTests(unittest.TestCase):
     def test_prepare_runtime_dirs_leaves_user_cwd_untouched(self):
         """回归 #29：不得在用户工作目录下创建 log/ run_log/（会被事后搬走并删除）。"""
