@@ -194,7 +194,16 @@ def build_family_map(trace_events):
     return family_map
 
 
-def _remap_core_events(core_events, core_idx, make_pid_func, family_map, pid_sort_index, emitted_pids, merged_events):
+def _remap_core_events(
+    core_events,
+    core_idx,
+    make_pid_func,
+    family_map,
+    pid_sort_index,
+    emitted_pids,
+    merged_events,
+    flow_scope=None,
+):
     """Remap one core's events into the merged output.
 
     Shared by :func:`merge_chip` and :func:`merge_all`. For each event:
@@ -206,8 +215,12 @@ def _remap_core_events(core_events, core_idx, make_pid_func, family_map, pid_sor
     - The first time a new pid is seen, emit a ``process_sort_index``
       followed by a ``process_name`` metadata event.
     - Strip ``_SLOTnn`` from ``tid`` and ``args.task_id``.
-    - Re-encode flow event (``s``/``f``) ids as ``"<new_pid>_<id>"`` so
-      they are globally unique while keeping (s, f) pairs matched.
+    - Namespace flow event (``s``/``f``) ids with ``flow_scope`` when given.
+      The scope must identify the source DB (chip/kernel), never the
+      destination pid or core: one flow can legitimately have its two
+      endpoints on different tracks (AIC/AIV) or different cores (FFTS
+      cross-core), and both carry the same original id. Prefixing by
+      ``new_pid`` broke that pairing.
 
     Mutates ``emitted_pids`` and appends to ``merged_events`` in place.
     """
@@ -254,8 +267,8 @@ def _remap_core_events(core_events, core_idx, make_pid_func, family_map, pid_sor
         if isinstance(args, dict) and "task_id" in args:
             args["task_id"] = strip_slot(args["task_id"])
 
-        if ph in ("s", "f") and "id" in e:
-            e["id"] = f"{new_pid}_{e['id']}"
+        if ph in ("s", "f") and "id" in e and flow_scope:
+            e["id"] = f"{flow_scope}_{e['id']}"
 
         merged_events.append(e)
 
@@ -349,6 +362,9 @@ def merge_chip(chip_dir, kernel_dir, output_path):
             display_time_unit = dtu
             first_core_loaded = True
 
+        # merge_chip handles one chip/kernel whose core traces share one DB:
+        # the raw flow ids are already unique and must stay unchanged so that
+        # cross-track / cross-core (FFTS) endpoints still pair up.
         _remap_core_events(
             core_events,
             core_idx,
@@ -403,6 +419,48 @@ def _extract_kernel_index(kernel_dir):
             return int(m.group(1))
     print_warn(f"cannot extract a kernel index from '{kernel_dir}'; falling back to 0")
     return 0
+
+
+def _merge_task_cores(task_core_info, task_core_cache, pid_sort_index):
+    """Merge every cached core trace into one event list.
+
+    Flow ids are namespaced by chip/kernel (the source DB), not by core or
+    pid, so FFTS cross-core endpoints keep the same id across core traces.
+    """
+    merged_events = []
+    emitted_pids = set()
+    display_time_unit = None
+    first_core_loaded = False
+
+    for chip_idx, kernel_idx, chip_dir, kernel_dir, cores_list in task_core_info:
+        reports_root = os.path.join(chip_dir, "results", kernel_dir)
+
+        def make_pid_func(core_idx, family):
+            return PID_TEMPLATE_GLOBAL.format(chip=chip_idx, kernel=kernel_idx, n=core_idx, family=family)
+
+        for core_idx, core_name in cores_list:
+            cache_key = (chip_idx, kernel_idx, core_idx)
+            if cache_key not in task_core_cache:
+                print_warn(f"missing trace file in {os.path.join(reports_root, core_name)}")
+                continue
+
+            core_events, family_map, dtu = task_core_cache[cache_key]
+            if not first_core_loaded:
+                display_time_unit = dtu
+                first_core_loaded = True
+
+            _remap_core_events(
+                core_events,
+                core_idx,
+                make_pid_func,
+                family_map,
+                pid_sort_index,
+                emitted_pids,
+                merged_events,
+                flow_scope=f"CHIP{chip_idx}.KERNEL{kernel_idx}",
+            )
+
+    return merged_events, display_time_unit
 
 
 def merge_all(report_dir, output_path):
@@ -466,37 +524,7 @@ def merge_all(report_dir, output_path):
                 pid_sort_index[pid] = sort_idx
                 sort_idx += 1
 
-    merged_events = []
-    emitted_pids = set()
-    display_time_unit = None
-    first_core_loaded = False
-
-    for chip_idx, kernel_idx, chip_dir, kernel_dir, cores_list in task_core_info:
-        reports_root = os.path.join(chip_dir, "results", kernel_dir)
-
-        def make_pid_func(core_idx, family):
-            return PID_TEMPLATE_GLOBAL.format(chip=chip_idx, kernel=kernel_idx, n=core_idx, family=family)
-
-        for core_idx, core_name in cores_list:
-            cache_key = (chip_idx, kernel_idx, core_idx)
-            if cache_key not in task_core_cache:
-                print_warn(f"missing trace file in {os.path.join(reports_root, core_name)}")
-                continue
-
-            core_events, family_map, dtu = task_core_cache[cache_key]
-            if not first_core_loaded:
-                display_time_unit = dtu
-                first_core_loaded = True
-
-            _remap_core_events(
-                core_events,
-                core_idx,
-                make_pid_func,
-                family_map,
-                pid_sort_index,
-                emitted_pids,
-                merged_events,
-            )
+    merged_events, display_time_unit = _merge_task_cores(task_core_info, task_core_cache, pid_sort_index)
 
     output = _build_trace_output(merged_events, display_time_unit)
 

@@ -215,17 +215,52 @@ class MergeChipTests(unittest.TestCase):
                 ci1 = min(v for k, v in si.items() if k.startswith(f"CORE{i + 1}."))
                 self.assertLess(ci, ci1)
 
-    def test_flow_ids_reencoded_with_pid_prefix(self):
+    def test_flow_ids_preserved_across_tracks(self):
+        """回归 #96：同一条 flow 的 s/f 落在 AIC/AIV 不同轨道时仍能配对。"""
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
             root = Path(tmp)
-            _build_multi_chip_layout(root, chips=(0,), kernels=(0,), cores=(0,))
+            trace = {
+                "displayTimeUnit": "ns",
+                "traceEvents": [
+                    {"ph": "M", "name": "process_name", "pid": 0, "args": {"name": "AIC_0"}},
+                    {"ph": "M", "name": "process_name", "pid": 1, "args": {"name": "AIV0_0"}},
+                    {"ph": "s", "name": "flow", "pid": 0, "tid": "T0", "id": 7, "ts": 1.0},
+                    {"ph": "f", "name": "flow", "pid": 1, "tid": "T1", "id": 7, "ts": 9.0},
+                ],
+            }
+            core_dir = root / "chip0_result" / "results" / "kernel_0_reports" / "core_0"
+            core_dir.mkdir(parents=True)
+            (core_dir / "trace_core0.json").write_text(json.dumps(trace))
             out = str(root / "out.json")
             merge_chip(str(root / "chip0_result"), "kernel_0_reports", out)
             data = json.load(open(out))
             flows = [e for e in data["traceEvents"] if e.get("ph") in ("s", "f")]
-            self.assertTrue(flows)
-            for e in flows:
-                self.assertTrue(str(e["id"]).startswith("CORE"))
+            self.assertEqual(len(flows), 2)
+            self.assertEqual(flows[0]["id"], flows[1]["id"])
+            self.assertNotEqual(flows[0]["pid"], flows[1]["pid"])
+            self.assertEqual({flows[0]["pid"], flows[1]["pid"]}, {"CORE0.AIC", "CORE0.AIV0"})
+
+    def test_flow_ids_preserved_across_cores(self):
+        """回归 #96：FFTS 跨核 flow 的 s/f 位于不同 core 目录时仍能配对。"""
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            for core_idx, (pid, fam, ph) in enumerate(((0, "AIC", "s"), (0, "AIV1", "f"))):
+                trace = {
+                    "displayTimeUnit": "ns",
+                    "traceEvents": [
+                        {"ph": "M", "name": "process_name", "pid": pid, "args": {"name": f"{fam}_{pid}"}},
+                        {"ph": ph, "name": "flow", "pid": pid, "tid": "T0", "id": 9, "ts": 1.0},
+                    ],
+                }
+                core_dir = root / "chip0_result" / "results" / "kernel_0_reports" / f"core_{core_idx}"
+                core_dir.mkdir(parents=True)
+                (core_dir / f"trace_core{core_idx}.json").write_text(json.dumps(trace))
+            out = str(root / "out.json")
+            merge_chip(str(root / "chip0_result"), "kernel_0_reports", out)
+            data = json.load(open(out))
+            flows = [e for e in data["traceEvents"] if e.get("ph") in ("s", "f")]
+            self.assertEqual(len(flows), 2)
+            self.assertEqual(flows[0]["id"], flows[1]["id"])
 
     def test_output_top_level_fields(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
@@ -243,6 +278,27 @@ class MergeChipTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
             with self.assertRaises(FileNotFoundError):
                 merge_chip(str(tmp), "kernel_0_reports", str(Path(tmp) / "x.json"))
+
+
+class MergeFlowScopeTests(unittest.TestCase):
+    def test_merge_all_namespaces_flow_ids_per_chip_and_kernel(self):
+        """不同 chip/kernel 的 flow id 不能冲突，但同 chip/kernel 内保持原值。"""
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            _build_multi_chip_layout(root, chips=(0, 1), kernels=(0, 1), cores=(0,))
+            out = str(root / "trace_allchips.json")
+            merge_all(str(root), out)
+            events = json.load(open(out))["traceEvents"]
+            flows = [e for e in events if e.get("ph") in ("s", "f")]
+            pairs = {}
+            for e in flows:
+                pairs.setdefault(e["id"], []).append(e["pid"])
+            # 2 chips x 2 kernels, one flow pair each.
+            self.assertEqual(len(pairs), 4)
+            for flow_id, pids in pairs.items():
+                self.assertEqual(len(pids), 2)
+                self.assertTrue(str(flow_id).startswith("CHIP"))
+                self.assertTrue(pids[0].rsplit(".", 1)[0] == pids[1].rsplit(".", 1)[0])
 
 
 # ---------------------------------------------------------------------------
@@ -450,9 +506,10 @@ class MergeRealisticTraceTests(unittest.TestCase):
             self.assertEqual(instr["args"]["task_id"], "SCALAR_LDST")
             # pid 重映射为合并格式
             self.assertEqual(instr["pid"], "CORE0.AIC")
-            # flow id 重编码为 "<new_pid>_<id>" 字符串
+            # merge_chip 内 flow id 原样保留，s/f 仍相等（同 chip DB 内唯一）
             flows = [e for e in events if e.get("ph") in ("s", "f")]
-            self.assertTrue(all(isinstance(e["id"], str) for e in flows))
+            self.assertTrue(all(isinstance(e["id"], int) for e in flows))
+            self.assertEqual(flows[0]["id"], flows[1]["id"])
             # 无 process_name 元数据的 pid 回退 UNKNOWN，且拥有合法 sort index
             unknown_meta = [
                 e for e in events if e.get("pid") == "CORE0.UNKNOWN" and e.get("name") == "process_sort_index"
