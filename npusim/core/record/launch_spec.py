@@ -203,6 +203,12 @@ def _shell_script_index(tokens: List[str]) -> Optional[int]:
 
 
 def _shell_script_command(raw: str, tokens: List[str], user_option: str, cwd: Path) -> Optional[LaunchSpec]:
+    # 复合命令（``bash ./run.sh && echo done``、管道、重定向等）不能按 token 逐段引用：
+    # 引用后的 ``&&`` 会退化成脚本的普通参数，整条命令只剩第一段生效。含 shell 元字符时
+    # 交回 ``_build_command_launch_spec`` 原样执行，由 shell 解释整条命令。
+    if _has_shell_syntax(raw):
+        return None
+
     script_idx = _shell_script_index(tokens)
     if script_idx is None:
         return None

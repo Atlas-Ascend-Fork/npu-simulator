@@ -78,6 +78,50 @@ class LaunchSpecTests(unittest.TestCase):
         spec = build_launch_spec("echo a | grep a", "", Path("/tmp"))
         self.assertEqual(spec.kind, "command")
 
+    def test_shell_script_launch_runs_from_script_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sub = root / "sub"
+            sub.mkdir()
+            (sub / "run.sh").write_text("#!/bin/sh\necho hi", encoding="utf-8")
+            spec = build_launch_spec("bash ./sub/run.sh", "", root)
+            self.assertEqual(spec.kind, "command")
+            self.assertEqual(spec.argv, ["bash", "-c", "bash run.sh"])
+            self.assertEqual(spec.label, "run.sh")
+            self.assertEqual(spec.cwd, sub.resolve())
+
+    def test_compound_shell_command_keeps_shell_semantics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sub = root / "sub"
+            sub.mkdir()
+            (sub / "run.sh").write_text("#!/bin/sh\necho hi", encoding="utf-8")
+            raw = "bash ./sub/run.sh && echo AFTER"
+            spec = build_launch_spec(raw, "", root)
+            # 运算符必须留给 shell 解释，不能被引用成脚本的普通参数。
+            self.assertEqual(spec.kind, "command")
+            self.assertEqual(spec.argv, ["bash", "-c", raw])
+            self.assertEqual(spec.label, "run.sh")
+            # 复合命令保持用户的工作目录，不能改到脚本目录。
+            self.assertEqual(spec.cwd, root.resolve())
+            self.assertIn(sub.resolve(), spec.asset_roots)
+
+    def test_pipeline_shell_command_keeps_shell_semantics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "run.sh").write_text("#!/bin/sh\necho hi", encoding="utf-8")
+            raw = "bash ./run.sh | tee log.txt"
+            spec = build_launch_spec(raw, "", root)
+            self.assertEqual(spec.argv, ["bash", "-c", raw])
+
+    def test_redirect_shell_command_keeps_shell_semantics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "run.sh").write_text("#!/bin/sh\necho hi", encoding="utf-8")
+            raw = "bash ./run.sh > out.txt"
+            spec = build_launch_spec(raw, "", root)
+            self.assertEqual(spec.argv, ["bash", "-c", raw])
+
     def test_user_option_appended_to_command(self):
         spec = build_launch_spec("ls", "--color=auto", Path("/tmp"))
         self.assertIn("--color=auto", spec.argv[-1])

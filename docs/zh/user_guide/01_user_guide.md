@@ -78,7 +78,7 @@ npusim report -e /path/to/recording -n 0 --feature-list roofline
 |--sim_mode | 可选 | 指定仿真模式：`ca`（精确时序仿真，默认）或 `pv`（程序员视图仿真：仅做功能仿真，速度更快，不包含精确时序信息，适合功能验证场景）。|
 |--chip | 可选 | 通信域内仿真卡数，设置 `CAMODEL_SIM_RANK_SIZE`；>1 时自动启用多卡通信仿真栈（不指定则读 `CAMODEL_SIM_RANK_SIZE`，默认 1）。ktest 模式（-c）下不生效，拓扑由用例 top.json 决定。|
 |--timeout | 可选 | 最大仿真时长（单位：秒），超时后自动终止仿真进程组并归档已产出的部分产物。接受纯数字（如 `90`）或带 `s` 后缀的值（如 `30s`）；`0` 表示不限制（默认）。未指定时读取环境变量 `NPUSIM_TIMEOUT`，命令行显式传入的值优先。仿真超时时按普通失败退出（退出码 `1`），终端 Summary 与 `npusim.log` 会以 TIMEOUT 标注明确提示超时原因。|
-|user_app|必选|待运行的算子程序或命令（如 `./app`、`"python train.py"`、`"bash run.sh"`）。命令中含空格时，需将整条命令用引号括成一个参数；ktest 模式（-c）下不可指定。|
+|user_app|必选|待运行的算子程序或命令（如 `./app`、`"python train.py"`、`"bash run.sh"`）。命令中含空格时，需将整条命令用引号括成一个参数；命令模式支持 `&&`、管道、重定向等 shell 语法，整条命令原样交给 shell 执行。ktest 模式（-c）下不可指定。|
 
 命令详细说明可以使用如下命令进行查看。
 
