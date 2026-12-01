@@ -51,8 +51,9 @@ class UpdateVectorTimeTests(unittest.TestCase):
         self.assertEqual(src, [5, 0, 3])  # src untouched
 
     def test_shorter_vectors_are_truncated(self):
-        update_vector_time([9, 9, 9], [1, 1])
-        self.assertEqual([1, 1], [1, 1])  # dst unchanged beyond its length
+        dst = [1, 1]
+        update_vector_time([9, 9, 9], dst)
+        self.assertEqual(dst, [9, 9])
 
 
 class IsConcurrentPartialTests(unittest.TestCase):
