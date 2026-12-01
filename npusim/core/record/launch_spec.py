@@ -33,11 +33,7 @@ _INTERPRETER_TOKENS = frozenset(
         "sh",
         "zsh",
         "ksh",
-        "python",
-        "python2",
-        "python3",
         "env",
-        "pytest",
     }
 )
 _SHELL_TOKENS = frozenset(
@@ -49,14 +45,7 @@ _SHELL_TOKENS = frozenset(
     }
 )
 # Python 相关命令前缀：当 shell 命令首 token 的 basename 命中时，需注入 TASK_QUEUE_ENABLE=0
-_PYTHON_TOKENS = frozenset(
-    {
-        "python",
-        "python2",
-        "python3",
-        "pytest",
-    }
-)
+_PYTHON_COMMAND = re.compile(r"(?:python(?:[23](?:\.[0-9]+)?)?|pytest)")
 _SHELL_METACHARS = frozenset("|&;<>()$`")
 
 
@@ -76,6 +65,10 @@ class LaunchSpec:
     asset_roots: Tuple[Path, ...]
     is_python: bool = False
     executable_path: Optional[Path] = None
+
+
+def _is_python_command(name: str) -> bool:
+    return _PYTHON_COMMAND.fullmatch(name) is not None
 
 
 def _safe_archive_label(candidate: str) -> str:
@@ -134,7 +127,7 @@ def _command_primary_token(tokens: List[str]) -> str:
             continue
         if idx > 0 and Path(tokens[0]).name == "env" and "=" in tok:
             continue
-        if base in _INTERPRETER_TOKENS:
+        if base in _INTERPRETER_TOKENS or _is_python_command(base):
             # 跳过 python/bash/env 等 wrapper，让 label 指向真正的脚本/程序。
             # 若命令只有 wrapper，循环结束后会 fallback 到首 token。
             continue
@@ -161,7 +154,7 @@ def _is_python_launch(tokens: List[str], executable_path: Optional[Path] = None)
 
     if idx >= len(tokens):
         return False
-    return Path(tokens[idx]).name in _PYTHON_TOKENS
+    return _is_python_command(Path(tokens[idx]).name)
 
 
 def _append_user_option_to_command(raw: str, user_option: str) -> str:
@@ -301,7 +294,12 @@ def build_launch_spec(raw_user_app: Union[str, Path], user_option: str, cwd: Pat
     first = Path(tokens[0]).name if tokens else ""
     if tokens and _looks_like_path(tokens[0]) and not _has_shell_syntax(raw):
         executable = _resolve_user_path(tokens[0], cwd)
-        if executable.is_file() and _is_elf(executable) and first not in _INTERPRETER_TOKENS:
+        if (
+            executable.is_file()
+            and _is_elf(executable)
+            and first not in _INTERPRETER_TOKENS
+            and not _is_python_command(first)
+        ):
             # Launchers pass '/path/app --args' as one user_app string. Keep a
             # plain ELF invocation in binary mode so recording archives its code.
             options = _append_user_option_to_command(" ".join(shlex.quote(token) for token in tokens[1:]), user_option)
@@ -309,7 +307,7 @@ def build_launch_spec(raw_user_app: Union[str, Path], user_option: str, cwd: Pat
     if (
         len(tokens) > 1
         or first in _INTERPRETER_TOKENS
-        or first in _PYTHON_TOKENS
+        or _is_python_command(first)
         or _has_shell_syntax(raw)
         or not _looks_like_path(raw)
     ):
