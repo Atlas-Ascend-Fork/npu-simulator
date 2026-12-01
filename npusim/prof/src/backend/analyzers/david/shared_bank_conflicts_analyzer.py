@@ -54,16 +54,13 @@ class DatabaseOperations:
 
 class Ascend950SharedBankConflictsAnalyzer(IAnalyzer):
     BATCH_SIZE = 10_000
-    # Reads scatter/gather and SIMT shared-memory load/store instructions.
-    # RV_VGATHER2/SIMT_LDS = reads, RV_VSCATTER2/SIMT_STS = writes.
-    # Bank conflicts occur when multiple threads access different blocks
-    # within the same 5-bit bank group simultaneously.
+
     supported_read_instrs = {
         "RV_VGATHER2",
         "SIMT_LDS",
     }
     supported_write_instrs = {
-        "RV_VSCATTER2",
+        "RV_VSCATTER",
         "SIMT_STS",
     }
     supported_instrs = supported_read_instrs | supported_write_instrs
