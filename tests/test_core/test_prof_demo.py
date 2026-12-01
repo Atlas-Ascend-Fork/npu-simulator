@@ -383,8 +383,10 @@ class ReportsTest(unittest.TestCase):
         for attr, value in (
             ("arch", "unknown"),
             ("contract_version", 99),
+            ("contract_version", 6.9),
             ("frequency_ghz", 0),
             ("exec_time_ticks", 0),
+            ("exec_time_ticks", 99.9),
         ):
             with self.subTest(attr=attr):
                 with sqlite3.connect(self.db) as connection:
@@ -397,6 +399,50 @@ class ReportsTest(unittest.TestCase):
                 self.assertIsNone(database_handler.connection)
                 with sqlite3.connect(self.db) as connection:
                     connection.execute("UPDATE KernelInfo SET KernelInfoVal=? WHERE KernelInfoAttr=?", (previous, attr))
+
+    def test_invalid_instruction_fields(self):
+        for field in ("CoreTypeId", "ExecInstrTickStart", "ExecInstrTickEnd"):
+            with self.subTest(field=field):
+                with sqlite3.connect(self.db) as connection:
+                    row_id = connection.execute(
+                        "SELECT MIN(ExecInstrId) FROM ExecutedInstructions"
+                    ).fetchone()[0]
+                    previous = connection.execute(
+                        f"SELECT {field} FROM ExecutedInstructions WHERE ExecInstrId=?",
+                        (row_id,),
+                    ).fetchone()[0]
+                    connection.execute(
+                        f"UPDATE ExecutedInstructions SET {field}=NULL WHERE ExecInstrId=?",
+                        (row_id,),
+                    )
+                with self.assertRaisesRegex(ValueError, "Invalid instruction"):
+                    self.report()
+                self.assertIsNone(database_handler.connection)
+                with sqlite3.connect(self.db) as connection:
+                    connection.execute(
+                        f"UPDATE ExecutedInstructions SET {field}=? WHERE ExecInstrId=?",
+                        (previous, row_id),
+                    )
+
+    def test_negative_core_id_is_rejected(self):
+        with sqlite3.connect(self.db) as connection:
+            connection.execute(
+                "UPDATE ExecutedInstructions SET ExecInstrCoreId=-1 "
+                "WHERE ExecInstrId=(SELECT MIN(ExecInstrId) FROM ExecutedInstructions)"
+            )
+        with self.assertRaisesRegex(ValueError, "Invalid instruction"):
+            self.report()
+        self.assertIsNone(database_handler.connection)
+
+    def test_instruction_time_cannot_exceed_kernel_duration(self):
+        with sqlite3.connect(self.db) as connection:
+            connection.execute(
+                "UPDATE KernelInfo SET KernelInfoVal='50' "
+                "WHERE KernelInfoAttr='exec_time_ticks'"
+            )
+        with self.assertRaisesRegex(ValueError, "Instruction span"):
+            self.report()
+        self.assertIsNone(database_handler.connection)
 
     def test_no_scalar_instructions(self):
         with sqlite3.connect(self.db) as connection:

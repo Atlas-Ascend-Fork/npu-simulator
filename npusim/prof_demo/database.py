@@ -48,29 +48,47 @@ class DatabaseHandler:
         if self.get_arch() != "v100":
             raise ValueError("Only v100 databases are supported")
         # v6 introduced decoder facts from which these reports derive metrics.
-        version = int(self.get_kernel_attr("contract_version"))
+        raw_version = self.get_kernel_attr("contract_version")
+        if isinstance(raw_version, float) and not raw_version.is_integer():
+            raise ValueError(
+                f"Unsupported DB contract_version: {raw_version}; expected 6 or 7"
+            )
+        version = int(raw_version)
         if version not in (6, 7):
             raise ValueError(f"Unsupported DB contract_version: {version}; expected 6 or 7")
         frequency = float(self.get_frequency_ghz())
         if not math.isfinite(frequency) or frequency <= 0:
             raise ValueError("KernelInfo.frequency_ghz must be finite and positive")
-        if int(self.get_exec_time_ticks()) <= 0:
+        raw_exec_ticks = self.get_exec_time_ticks()
+        if isinstance(raw_exec_ticks, float) and not raw_exec_ticks.is_integer():
+            raise ValueError("KernelInfo.exec_time_ticks must be an integer")
+        exec_ticks = int(raw_exec_ticks)
+        if exec_ticks <= 0:
             raise ValueError("KernelInfo.exec_time_ticks must be positive")
         if not self.count_rows("sim.ExecutedInstructions"):
             raise ValueError("No executed instructions found")
         invalid = self.execute("""
             SELECT 1 FROM sim.ExecutedInstructions
-            WHERE ExecInstrTickStart < 0 OR ExecInstrTickEnd < ExecInstrTickStart
+            WHERE ExecInstrTickStart IS NULL OR ExecInstrTickEnd IS NULL
+               OR CoreTypeId IS NULL
+               OR ExecInstrCoreId < 0
+               OR ExecInstrTickStart < 0 OR ExecInstrTickEnd < ExecInstrTickStart
                OR CoreTypeId NOT IN (1, 2, 3)
             LIMIT 1
         """).fetchone()
         if invalid:
-            raise ValueError("Invalid instruction timing or core type")
+            raise ValueError("Invalid instruction timing or core ID/type")
         timing = self.execute(
             "SELECT MIN(ExecInstrTickStart), MAX(ExecInstrTickEnd) FROM sim.ExecutedInstructions"
         ).fetchone()
         if timing[1] <= timing[0]:
             raise ValueError("Instruction span must be positive")
+        instruction_span = timing[1] - timing[0]
+        if instruction_span > exec_ticks:
+            raise ValueError(
+                f"Instruction span ({instruction_span}) exceeds "
+                f"KernelInfo.exec_time_ticks ({exec_ticks})"
+            )
 
     def execute(self, sql, params=()):
         return self.connection.execute(sql, params)
