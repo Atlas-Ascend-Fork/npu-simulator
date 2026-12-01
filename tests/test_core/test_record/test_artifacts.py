@@ -57,6 +57,28 @@ class ArchiveHelperDbsTests(unittest.TestCase):
             self.assertTrue(ok)
             self.assertTrue((record_dir / "chip0.db").exists())
 
+    def test_existing_target_db_wins_over_fallback_source(self):
+        """回归 #97：目标目录已有的本次 chip DB 不能被备用目录同名文件覆盖。"""
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            record_dir = root / "record"
+            record_dir.mkdir()
+            camodel_path = root / "camodel"
+            camodel_path.mkdir()
+
+            (record_dir / "chip0.db").write_text("current")
+            (camodel_path / "chip0.db").write_text("stale")
+            (camodel_path / "chip1.db").write_text("fallback")
+
+            ok = artifacts.archive_helper_dbs(record_dir, [camodel_path])
+
+            self.assertTrue(ok)
+            self.assertEqual((record_dir / "chip0.db").read_text(), "current")
+            self.assertEqual((record_dir / "chip1.db").read_text(), "fallback")
+            # 被跳过的备用文件留在原处，不静默丢弃用户数据。
+            self.assertEqual((camodel_path / "chip0.db").read_text(), "stale")
+            self.assertFalse((camodel_path / "chip1.db").exists())
+
 
 class ArtifactsArchiveTests(unittest.TestCase):
     def test_duplicate_asset_names_keep_the_first_root(self):

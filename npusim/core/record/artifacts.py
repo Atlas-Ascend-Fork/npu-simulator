@@ -27,6 +27,74 @@ from npusim.core.public.comm import print_error, print_info, print_warn
 INSTR_BIN_SUFFIX = "instr.bin"
 
 
+def _normalize_asset_roots(target: Optional[Path], asset_roots) -> List[Path]:
+    """解析、去重并跳过目标目录本身，保留候选来源的优先级顺序。"""
+    normalized_roots: List[Path] = []
+    seen = set()
+    for root in asset_roots or []:
+        if root is None:
+            continue
+        try:
+            root_abs = Path(root).resolve()
+        except Exception:
+            continue
+        if target is not None and root_abs == target:
+            continue
+        if root_abs in seen:
+            continue
+        seen.add(root_abs)
+        normalized_roots.append(root_abs)
+    return normalized_roots
+
+
+def _move_glob_file(target: Path, src: Path) -> bool:
+    """Move one matched file into ``target``; return False on failure."""
+    dst = target / src.name
+    try:
+        if dst.exists():
+            dst.unlink()
+        shutil.move(str(src), str(dst))
+        return True
+    except Exception as e:
+        print_error(f"Failed to archive {src.name}: {e}")
+        return False
+
+
+def _archive_glob_files(
+    target_dir: Path,
+    asset_roots,
+    pattern: str,
+    label: str,
+    unavailable_message: str,
+    preserve_existing: bool = False,
+) -> bool:
+    """把匹配 ``pattern`` 的文件从 ``asset_roots`` 搬到 ``target_dir``。"""
+    target = Path(target_dir).resolve()
+    if not target.exists():
+        print_warn(f"{unavailable_message}: {target}")
+        return True
+
+    normalized_roots = _normalize_asset_roots(target, asset_roots)
+    overall_ok = True
+    moved = 0
+    seen_names = set()
+    if preserve_existing:
+        seen_names = {p.name for p in target.glob(pattern) if p.is_file()}
+    for root in normalized_roots:
+        for src in root.glob(pattern):
+            if not src.is_file() or src.name in seen_names:
+                continue
+            seen_names.add(src.name)
+            if _move_glob_file(target, src):
+                moved += 1
+            else:
+                overall_ok = False
+
+    if moved:
+        print_info(f"Archived {moved} {label} file(s) to {target}")
+    return overall_ok
+
+
 def archive_assets(
     record_dir: Optional[Path],
     asset_names: Sequence[str],
@@ -155,48 +223,13 @@ def archive_instr_bin_glob(
     Returns:
         True 表示全部搬运成功；False 表示至少一个失败（已尽力搬其余文件）。
     """
-    target = Path(target_dir).resolve()
-    if not target.exists():
-        print_warn(f"Target directory unavailable; leaving instr.bin assets in place: {target}")
-        return True
-
-    normalized_roots = []
-    seen = set()
-    for root in asset_roots or []:
-        if root is None:
-            continue
-        try:
-            root_abs = Path(root).resolve()
-        except Exception:
-            continue
-        if root_abs == target:
-            continue
-        if root_abs in seen:
-            continue
-        seen.add(root_abs)
-        normalized_roots.append(root_abs)
-
-    overall_ok = True
-    moved = 0
-    seen_names = set()
-    for root in normalized_roots:
-        for src in root.glob(f"*{suffix}"):
-            if not src.is_file() or src.name in seen_names:
-                continue
-            seen_names.add(src.name)
-            dst = target / src.name
-            try:
-                if dst.exists():
-                    dst.unlink()
-                shutil.move(str(src), str(dst))
-                moved += 1
-            except Exception as e:
-                overall_ok = False
-                print_error(f"Failed to archive {src.name}: {e}")
-
-    if moved:
-        print_info(f"Archived {moved} *{suffix} file(s) to {target}")
-    return overall_ok
+    return _archive_glob_files(
+        target_dir,
+        asset_roots,
+        f"*{suffix}",
+        f"*{suffix}",
+        "Target directory unavailable; leaving instr.bin assets in place",
+    )
 
 
 # cannsim_helper per-chip DB 产物后缀。
@@ -215,6 +248,9 @@ def archive_helper_dbs(
     但如果用户手动设了别的目录或 camodel cwd 产生了 db，这里做 fallback 搬运。
 
     跳过与 target_dir 相同的 root，避免在原地将文件搬给自己。
+    目标目录中已存在的同名 DB 视为本次产物，优先级最高：备用来源的同名
+    文件会被跳过而不是覆盖目标（helper 把 DB 直接写在 record_dir，备用
+    目录里的旧文件不得反向替换本次结果）。
 
     Args:
         target_dir: 归档目标目录（必须已存在）。
@@ -223,45 +259,11 @@ def archive_helper_dbs(
     Returns:
         True 表示全部搬运成功；False 表示至少一个失败。
     """
-    target = Path(target_dir).resolve()
-    if not target.exists():
-        print_warn(f"Target directory unavailable; leaving chip DB assets in place: {target}")
-        return True
-
-    normalized_roots = []
-    seen = set()
-    for root in asset_roots or []:
-        if root is None:
-            continue
-        try:
-            root_abs = Path(root).resolve()
-        except Exception:
-            continue
-        if root_abs == target:
-            continue
-        if root_abs in seen:
-            continue
-        seen.add(root_abs)
-        normalized_roots.append(root_abs)
-
-    overall_ok = True
-    moved = 0
-    seen_names = set()
-    for root in normalized_roots:
-        for src in root.glob(CHIP_DB_PATTERN):
-            if not src.is_file() or src.name in seen_names:
-                continue
-            seen_names.add(src.name)
-            dst = target / src.name
-            try:
-                if dst.exists():
-                    dst.unlink()
-                shutil.move(str(src), str(dst))
-                moved += 1
-            except Exception as e:
-                overall_ok = False
-                print_error(f"Failed to archive {src.name}: {e}")
-
-    if moved:
-        print_info(f"Archived {moved} chip DB file(s) to {target}")
-    return overall_ok
+    return _archive_glob_files(
+        target_dir,
+        asset_roots,
+        CHIP_DB_PATTERN,
+        "chip DB",
+        "Target directory unavailable; leaving chip DB assets in place",
+        preserve_existing=True,
+    )
