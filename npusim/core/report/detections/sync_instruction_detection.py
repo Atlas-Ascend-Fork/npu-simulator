@@ -236,13 +236,15 @@ def precompute_rls_count(events: List[SyncEvent]) -> None:
     rls_map: Dict[Tuple[str, int], int] = {}
     for ev in events:
         if ev.op in ("GET_BUF", "RLS_BUF"):
-            key = (ev.core, ev.flag_id)
+            buf_key = ev.buf_id if ev.buf_id >= 0 else ev.flag_id
+            key = (ev.core, buf_key)
             if ev.op == "RLS_BUF":
                 rls_map[key] = rls_map.get(key, 0) + 1
     # fill rls_count into GET_BUF events
     for ev in events:
         if ev.op == "GET_BUF":
-            ev.rls_count = rls_map.get((ev.core, ev.flag_id), 0)
+            buf_key = ev.buf_id if ev.buf_id >= 0 else ev.flag_id
+            ev.rls_count = rls_map.get((ev.core, buf_key), 0)
 
 
 def collect_events(input_path: str) -> List[SyncEvent]:

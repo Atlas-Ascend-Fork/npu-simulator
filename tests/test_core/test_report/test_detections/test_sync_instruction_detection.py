@@ -410,6 +410,38 @@ class SyncCheckLockBufTests(unittest.TestCase):
             },
         )
 
+    @staticmethod
+    def _token_row(op, tick, instr_id, buf_id, buf_cnt, buf_mode=0):
+        return RecordRow(
+            instr_id,
+            0,
+            2,
+            op,
+            tick,
+            0,
+            0x9000D0D0E4 + instr_id * 4,
+            {
+                "sync_kind": "ACQUIRE_BUFFER" if op == "GET_BUF" else "RELEASE_BUFFER",
+                "target_pipe": "VEC",
+                "buf_id": buf_id,
+                "buf_mode": buf_mode,
+                "buf_cnt": buf_cnt,
+            },
+        )
+
+    @staticmethod
+    def _buf_event(op: str, cycle: int, instr_id: int, flag_id: int, buf_id: int = -1) -> SyncEvent:
+        return SyncEvent(
+            op=op,
+            core="core0.veccore0",
+            pc=0,
+            instr_id=instr_id,
+            cycle=cycle,
+            pipe="VEC",
+            flag_id=flag_id,
+            buf_id=buf_id,
+        )
+
     def _rules(self, rows):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -463,24 +495,39 @@ class SyncCheckLockBufTests(unittest.TestCase):
         self.assertEqual(get_bufs[0].rls_count, 2)
         self.assertEqual(get_bufs[1].rls_count, 2)
 
-    @staticmethod
-    def _token_row(op, tick, instr_id, buf_id, buf_cnt, buf_mode=0):
-        return RecordRow(
-            instr_id,
-            0,
-            2,
-            op,
-            tick,
-            0,
-            0x9000D0D0E4 + instr_id * 4,
-            {
-                "sync_kind": "ACQUIRE_BUFFER" if op == "GET_BUF" else "RELEASE_BUFFER",
-                "target_pipe": "VEC",
-                "buf_id": buf_id,
-                "buf_mode": buf_mode,
-                "buf_cnt": buf_cnt,
-            },
-        )
+    def test_rls_count_precomputation_isolates_buf_id_and_fallback(self):
+        events = [
+            self._buf_event("GET_BUF", 100, 1, 0, buf_id=1),
+            self._buf_event("RLS_BUF", 200, 2, 0, buf_id=2),
+            self._buf_event("RLS_BUF", 300, 3, 0, buf_id=2),
+            self._buf_event("GET_BUF", 400, 4, 0, buf_id=2),
+            self._buf_event("RLS_BUF", 500, 5, 4, buf_id=-1),
+            self._buf_event("GET_BUF", 600, 6, 4, buf_id=-1),
+        ]
+        precompute_rls_count(events)
+        get_bufs = [e for e in events if e.op == "GET_BUF"]
+        self.assertEqual(get_bufs[0].rls_count, 0)
+        self.assertEqual(get_bufs[1].rls_count, 2)
+        self.assertEqual(get_bufs[2].rls_count, 1)
+
+    def test_rls_count_precomputation_contract_v7_record_db(self):
+        rows = [
+            self._token_row("GET_BUF", 100, 1, buf_id=1, buf_cnt=1),
+            self._token_row("RLS_BUF", 150, 2, buf_id=2, buf_cnt=1),
+            self._token_row("RLS_BUF", 200, 3, buf_id=2, buf_cnt=2),
+            self._token_row("GET_BUF", 250, 4, buf_id=2, buf_cnt=3),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_record_db(root, rows)
+            events = collect_events(str(root))
+        precompute_rls_count(events)
+        get_bufs = [e for e in events if e.op == "GET_BUF"]
+        self.assertEqual(len(get_bufs), 2)
+        self.assertEqual(get_bufs[0].buf_id, 1)
+        self.assertEqual(get_bufs[0].rls_count, 0)
+        self.assertEqual(get_bufs[1].buf_id, 2)
+        self.assertEqual(get_bufs[1].rls_count, 2)
 
     def test_contract_v7_buffer_tokens_match_release(self):
         rows = [
@@ -506,18 +553,6 @@ class SyncCheckLockBufTests(unittest.TestCase):
             self._token_row("GET_BUF", 200, 2, 0, 2, buf_mode=1),
         ]
         self.assertNotIn("BUF_STALL", self._rules(rows))
-
-    @staticmethod
-    def _buf_event(op: str, cycle: int, instr_id: int, flag_id: int) -> SyncEvent:
-        return SyncEvent(
-            op=op,
-            core="core0.veccore0",
-            pc=0,
-            instr_id=instr_id,
-            cycle=cycle,
-            pipe="VEC",
-            flag_id=flag_id,
-        )
 
 
 class SyncCheckMixModeTests(unittest.TestCase):
