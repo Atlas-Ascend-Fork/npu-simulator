@@ -16,12 +16,12 @@ npusim --help
 `record` 和 `report` 支持 `--feature-list`，用逗号分隔可选分析名称。默认值为：
 
 ```text
-scalar-ipc,vec-ipc,simd-perf,simd-sampling,memory-utilization,roofline,sol,bubble
+scalar-ipc,vec-ipc,simd-perf,simd-sampling,memory-utilization,roofline,sol,bubble,call-stack
 ```
 
-录制时根据功能依赖自动设置 `CANNSIM_COLLECT`；以上默认功能需要
-`instr,mem,ub,ccu,pmu,simd,simt,spr,icache`，不再默认使用 `all`。显式设置的 `CANNSIM_COLLECT`
-始终原样传递，包括空值。
+录制时根据功能依赖自动设置 `CANNSIM_COLLECT`。以上默认功能需要
+`instr,mem,ub,ccu,pmu,simd,simt,spr,icache,ddr`。其中 `sol` 需要 `ddr` 来分析 DDR 吞吐率，
+`call-stack` 复用基础指令数据，无需额外的采集类别。显式设置的 `CANNSIM_COLLECT` 始终原样传递，包括空值。
 
 ```bash
 # 默认功能，录制后自动生成报告。

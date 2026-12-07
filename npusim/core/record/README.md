@@ -140,7 +140,7 @@ result = record(cfg)   # 运行三阶段流水线，打印终端 UI
 Without an explicit selection, the default list is:
 
 ```text
-scalar-ipc,vec-ipc,simd-perf,simd-sampling,memory-utilization,roofline,sol,bubble
+scalar-ipc,vec-ipc,simd-perf,simd-sampling,memory-utilization,roofline,sol,bubble,call-stack
 ```
 
 `record` and `ktest` derive `CANNSIM_COLLECT` from the selected features. The

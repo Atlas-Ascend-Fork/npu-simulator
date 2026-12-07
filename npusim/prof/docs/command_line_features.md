@@ -27,6 +27,7 @@ files. No collection category supplies missing debug information.
 | `smart-pipes` | `instr,ccu` | Instruction types/synchronization and `DispatchTime` | Split compute/sync queues, queue utilization and dispatch presentation |
 | `critical-path` | `instr,ccu` | Instructions + derived `PipeDependency`; `DispatchTime` for synchronization wait durations | `CriticalPath` and its trace |
 | `bubble` | `instr,icache` | Instruction timing/parameters and cache-miss events from `ICacheEvents` | `TraceBubbles`, `TraceBubbleSummary` and bubble trace; ICache events support cache-miss classification |
+| `call-stack` | `instr` | Assembly metrics, function ranges and inline frames from the device ELF | [Call stack data](call_stacks_data_format.md) in the report database and instruction trace |
 | `vf-report-json` | `instr` | VF timing, instruction composition and VF IPC results | Structured VF JSON; also requests the `vec-ipc` calculation |
 
 `simd-perf` uses **`pmu`**, while `simd-sampling` uses **`simd`**. These helper
@@ -89,8 +90,8 @@ An explicit `CANNSIM_COLLECT` remains authoritative, even if it omits data
 needed by base or selected analyses. A successful analyzer or an existing table
 does not prove that the required events were collected.
 
-The existing call-stack and matrix-copy flags remain accepted through
-`BIPROF_OPTS` for compatibility, but are not feature-list entries or defaults.
+The `--call-stack` flag remains accepted through `BIPROF_OPTS`.
+
 Legacy VF SIMT metadata, live-register and warp-occupancy analyzers remain
 disabled pending helper-contract adaptation. SIMT address reads are not a
 live-register/occupancy analysis.
@@ -105,7 +106,7 @@ Ordinary `record -g` and `report` do not export VF JSON by default.
 The single-chip default is:
 
 ```text
-scalar-ipc,vec-ipc,simd-perf,simd-sampling,memory-utilization,roofline,sol,bubble
+scalar-ipc,vec-ipc,simd-perf,simd-sampling,memory-utilization,roofline,sol,bubble,call-stack
 ```
 
 Its collection union is `instr,mem,ub,ccu,pmu,simd,simt,spr,icache,ddr`.

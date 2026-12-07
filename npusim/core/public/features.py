@@ -31,6 +31,7 @@ FEATURES = {
     "smart-pipes": ("ccu",),
     "critical-path": ("ccu",),
     "bubble": ("icache",),
+    "call-stack": (),
     "vf-report-json": (),
 }
 # Keep the default policy separate from the dependency map.
@@ -43,12 +44,13 @@ DEFAULT_FEATURES = (
     "roofline",
     "sol",
     "bubble",
+    "call-stack",
 )
 DEFAULT_FEATURE_LIST = ",".join(DEFAULT_FEATURES)
 _SINGLE_CHIP_FEATURES = {"scalar-ipc", "vec-ipc", "smart-pipes"}
 # Existing backend flags remain available through BIPROF_OPTS, but are not
 # advertised as supported feature-list entries.
-_LEGACY_FEATURES = {"call-stack": (), "matrix-copy": ("mem",)}
+_LEGACY_FEATURES = {"matrix-copy": ("mem",)}
 COLLECTION_ORDER = ("instr", "mem", "ub", "ccu", "pmu", "simd", "simt", "spr", "icache", "ddr")
 
 

@@ -13,8 +13,9 @@ The SQL definitions are authoritative:
 - [export_csv.py](../tools/export_csv.py) and
   [npu_rep_export.py](../../core/report/npu_rep_export.py): archive export.
 
-Related contracts: [Roofline](roofline_data_format.md) and
-[memory heatmap](memory_heatmap_format.md).
+Related contracts include [Roofline](roofline_data_format.md),
+[memory heatmap](memory_heatmap_format.md) and
+[call stacks](call_stacks_data_format.md).
 
 ## Inputs and availability
 
@@ -209,9 +210,11 @@ for every PC. `BasicBlocksRelations` stores block-start addresses as
 
 `CallStackIDs` attaches one `CallStackId` to a static PC. Join it to
 `CallStacks.StackId`, then `CallFunctions` and `SourceFiles`, sorting frames by
-`StackLevel`. This is not a dynamically reconstructed stack per execution.
-Call-stack analysis is optional (`--call-stack`); the absence of stack rows must
-not prevent Source/Assembly from displaying available code and line mappings.
+`StackLevel`. This mapping is shared by executions of the same PC. Call-stack
+analysis is enabled by default and can be selected with
+`--feature-list call-stack`. Source/Assembly can display available code and line
+mappings even when stack rows are missing. See the
+[call stack data format](call_stacks_data_format.md).
 
 For the Performance Hints table:
 

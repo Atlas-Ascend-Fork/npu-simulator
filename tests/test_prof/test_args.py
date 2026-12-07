@@ -24,6 +24,7 @@ import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from npusim.core.report.report_path import _build_biprof_args
 from npusim.prof.src.common.args import BiProfArgParser
@@ -81,6 +82,7 @@ class BiProfArgParserContractTests(unittest.TestCase):
             parsed = self._parse(argv)
             self.assertFalse(parsed.scalar_ipc)
             self.assertFalse(parsed.vec_ipc)
+            self.assertTrue(parsed.call_stack)
             self.assertEqual(parsed.core_id, "all")
 
     def test_input_db_is_required(self):
@@ -98,6 +100,24 @@ class BiProfArgParserContractTests(unittest.TestCase):
             os.environ["BIPROF_OPTS"] = "--sol"
             self.assertTrue(self._parse(_build_biprof_args(out, input_db_path=db)).sol)
             self.assertFalse(self._parse(_build_biprof_args(out, input_db_path=db, feature_list="")).sol)
+
+    def test_call_stack_default_and_feature_selection(self):
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            db = Path(tmp) / "0000_kernel.db"
+            self.assertTrue(self._parse(_build_biprof_args(out, input_db_path=db)).call_stack)
+            self.assertFalse(self._parse(_build_biprof_args(out, input_db_path=db, feature_list="")).call_stack)
+            self.assertTrue(
+                self._parse(_build_biprof_args(out, input_db_path=db, feature_list="call-stack")).call_stack
+            )
+
+            with patch.dict(os.environ, {"BIPROF_OPTS": ""}):
+                self.assertFalse(self._parse(_build_biprof_args(out, input_db_path=db)).call_stack)
+            with patch.dict(os.environ, {"BIPROF_OPTS": "--call-stack"}):
+                self.assertTrue(self._parse(_build_biprof_args(out, input_db_path=db)).call_stack)
+                self.assertFalse(
+                    self._parse(_build_biprof_args(out, input_db_path=db, feature_list="roofline")).call_stack
+                )
 
     def test_arch_defaults_to_none_and_db_input_mandatory_flag_exists(self):
         with TemporaryDirectory() as tmp:
