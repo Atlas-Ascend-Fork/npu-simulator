@@ -121,6 +121,9 @@ def preprocess_gen_report_argv(argv):
     i, n = 0, len(argv)
     while i < n:
         tok = argv[i]
+        if tok == "--":
+            out.extend(argv[i:])
+            break
         if tok in ("-g", "--gen-report"):
             if i + 1 < n and argv[i + 1].lower() == "vf":
                 out.append("--gen-report=vf")

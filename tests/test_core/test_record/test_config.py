@@ -70,6 +70,17 @@ class GenReportCliTest(unittest.TestCase):
     def test_long_form_space_separated_vf(self):
         self.assertEqual(self._gen_report(["record", "ops_test", "-s", "Ascend950", "--gen-report", "vf"]), "vf")
 
+    def test_positional_app_keeps_option_like_name_after_terminator(self):
+        for name in ("-g", "--gen-report"):
+            with self.subTest(name=name):
+                args = _parse(["record", "-s", "Ascend950", "-g", "--", name])
+                self.assertEqual(args.user_app, name)
+                self.assertEqual(normalize_gen_report(args.gen_report), "true")
+
+    def test_report_export_can_use_option_like_name(self):
+        args = _parse(["report", "--export=-g"])
+        self.assertEqual(args.export, "-g")
+
     def test_absent_gen_report(self):
         args = _parse(["record", "ops_test", "-s", "Ascend950"])
         self.assertEqual(normalize_gen_report(args.gen_report), "")
