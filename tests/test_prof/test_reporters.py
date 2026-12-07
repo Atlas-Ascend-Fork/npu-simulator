@@ -33,6 +33,7 @@ from npusim.prof.src.backend.analyzers.david.dma_mov_load_2d_analyzer import Asc
 from npusim.prof.src.backend.database import database_handler
 from npusim.prof.src.backend.reporters import HotspotsDbOnlyReporter
 from npusim.prof.src.common.biprof_enum import SubQueueType
+from npusim.prof.src.frontend.summary_reporter import SummaryReporter
 from npusim.prof.src.frontend.tracing.chrome_tracing_critical_path import CriticalPathTraceBuilder
 from npusim.prof.src.frontend.tracing.chrome_tracing_default import InstrTraceBuilder
 from npusim.prof.src.frontend.tracing.chrome_tracing_smart_pipe import SmartPipeTraceBuilder
@@ -89,6 +90,23 @@ def test_load2d_trace_preserves_independent_start_positions(load2d_database, bui
     assert events[0]["args"]["k_start_pos_bytes"] == k_start
     assert events[0]["args"]["m_step_bytes"] == 2
     assert events[0]["args"]["k_step_bytes"] == 3
+
+
+def test_summary_diagnosis_without_utilized_pipelines(load2d_database):
+    load2d_database.execute(
+        "INSERT INTO ExecutedInstructions (ExecInstrId, ExecInstrTickStart, "
+        "ExecInstrTickEnd, ExecInstrCoreId) VALUES (1, 10, 20, 0)"
+    )
+    load2d_database.execute(
+        "INSERT INTO PipesUtilization (CoreId, CoreTypeId, InstrQueueTypeId, PipeUtilization) VALUES (0, 1, 1, 0)"
+    )
+    utilization = SummaryReporter.get_pipe_utilization(ai_core_active=1)["pipeline_util_summary"]
+    assert utilization == {}
+    assert SummaryReporter.get_top_level_diagnosis(utilization) == {
+        "dominant_pipeline": None,
+        "dominant_pipeline_util": None,
+        "imbalance_ratio": 1.0,
+    }
 
 
 class EmptyKernelDbTests(unittest.TestCase):

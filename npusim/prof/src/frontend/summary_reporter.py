@@ -107,7 +107,9 @@ class SummaryReporter:
 
     @classmethod
     def get_top_level_diagnosis(cls, util_summary: Dict[str, Dict[str, float]]) -> Dict[str, Any]:
-        max_pipe, max_stats = max(util_summary.items(), key=lambda item: item[1]["mean"])
+        max_pipe, max_stats = max(
+            util_summary.items(), key=lambda item: item[1]["mean"], default=(None, {"mean": None})
+        )
         imbalance_ratio = cls.get_imbalance_ratio()
         return {
             "dominant_pipeline": max_pipe,
