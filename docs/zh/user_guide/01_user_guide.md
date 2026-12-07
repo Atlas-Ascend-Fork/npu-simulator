@@ -233,7 +233,7 @@ AI Core 利用率报告以事件形式记录 kernel 执行期间每个 AI Core �
 - `aiv_vector_instructions`：向量指令统计，含 RVEC 系列指令计数（RVECEX/RVECLD/RVECST）与 UB 流量占比（ub_traffic_ratio）；kernel 含 SIMD/SIMT 向量执行时，还输出对应平均 IPC（如 SIMD_ScalarIPC、SIMD_ExecIPC、SIMT_ExecIPC、SIMT_BranchIPC 等）。
 - `cache`：缓存指标，含 ICache refill 次数（icache_refill_count）与 refill 耗时（icache_refill_ticks，无 refill 时为 null）。
 - `bandwidth`：各搬运路径（如 MTE2 OUT→L1、L1→L0A/L0B、FIXPIPE L0C→OUT）的带宽统计，每条路径含总带宽（total_gbps）、带宽利用率（bandwidth_utilization）、平均单次传输带宽（avg_transaction_gbps）与传输次数（transaction_count）；无流量的路径对应条目为 null。
-- `pipeline_overlap`：计算与搬运流水线之间的重叠率，用于判断访存与计算是否充分并行：重叠率低说明搬运与计算交替执行，存在可优化的流水线空泡；无对应流水线活动的条目为 null。
+- `pipeline_overlap`：计算与搬运流水线之间的重叠率，用于判断访存与计算是否充分并行：重叠率低说明搬运与计算交替执行，存在可优化的流水线空泡；仅统计两侧流水线均有活动的核；只有一侧活动的核不参与汇总。参与核上，将重叠时长之和除以两侧活动并集时长之和；无可统计活动时为 null。建议结合逐核利用率判断负载是否均衡。
 - `simd_vf_metrics`：VF（向量函数）执行统计与 stall 指标，含 VF 执行次数、活跃核数、平均/最大/最小执行周期、exec IPC、stall 事件数/周期数与 stall 占比等。该字段始终存在，kernel 不含 VF 指令时为空对象 `{}`。
 
 ### 指令流水图
