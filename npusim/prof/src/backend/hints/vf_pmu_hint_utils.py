@@ -117,7 +117,10 @@ NODE_ADVICE: Dict[str, str] = {
     "syn_c_issue_que_stall": ("issue queues full: reduce the number of in-flight operations"),
     "syn_c_ldq_stall": "load queue full: reduce the number of in-flight loads",
     "syn_c_shq_stall": ("store queue full: batch stores or reduce in-flight stores"),
-    "syn_c_send_stall": ("send-channel backpressure: reduce subcore communication"),
+    "syn_c_send_stall": (
+        "performance loss caused by empty window for instruction issuance at VF end: "
+        "combine small VF invocations when possible"
+    ),
     "syn_c_ld_issue_stall": ("load issue stalls dominate; see the ld/ga contributors"),
     "syn_c_ld_stall_membar": ("loads blocked by memory barriers: remove redundant barriers"),
     "syn_c_ld_stall_fu_cflt": "load FU conflicts: reorder loads",
