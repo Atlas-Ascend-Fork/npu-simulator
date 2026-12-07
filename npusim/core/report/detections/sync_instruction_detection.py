@@ -59,9 +59,10 @@ Limitation: soft sync cannot be detected; MODE1/MODE2 topologies are reserved fo
 import json
 import logging
 from abc import ABC, abstractmethod
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Dict, Tuple, Optional
+from typing import Deque, Dict, List, Optional, Tuple
 
 from npusim.core.report.detections.instr_log_parser import (
     RecordInstruction,
@@ -306,11 +307,11 @@ class BlockSyncInfo:
     """Sync FIFO queues keyed by (block_idx, flag_id)."""
 
     setVec0: List = field(default_factory=list)  # MODE0: network-wide broadcast sets
-    setVec1: List = field(default_factory=list)  # MODE1 set
-    setVec2: List = field(default_factory=list)  # MODE2 set
+    set_vec1: Deque = field(default_factory=deque)  # MODE1 set
+    set_vec2: Deque = field(default_factory=deque)  # MODE2 set
     setVec4: List = field(default_factory=list)  # MODE4: intra-block set
-    waitVec: List = field(default_factory=list)  # signals waiting for WAIT-side consumption
-    intrablockwaitVec: List = field(default_factory=list)  # MODE4 WAIT side
+    wait_vec: Deque = field(default_factory=deque)  # signals waiting for WAIT-side consumption
+    intra_block_wait_vec: Deque = field(default_factory=deque)  # MODE4 WAIT side
 
 
 class CrossCoreSyncContainer:
@@ -363,8 +364,8 @@ class CrossCoreSyncContainer:
         """WAIT_FLAG_DEV consumes one pending signal."""
         group, idx, _ = self._core_location(core_name)
         info = self._block_sync.get((group, idx), {}).get(flag_id)
-        if info and info.waitVec:
-            return info.waitVec.pop(0)
+        if info and info.wait_vec:
+            return info.wait_vec.popleft()
         return None
 
     def get_intra_block_sync_info(self, sync_id: int, core_name: str) -> Optional["SyncEvent"]:
@@ -373,8 +374,8 @@ class CrossCoreSyncContainer:
         if kind != "CUBE" and sync_id >= MAX_VEC_SYNC_ID:
             sync_id = sync_id & 0xF
         info = self._block_sync.get((group, idx), {}).get(sync_id)
-        if info and info.intrablockwaitVec:
-            return info.intrablockwaitVec.pop(0)
+        if info and info.intra_block_wait_vec:
+            return info.intra_block_wait_vec.popleft()
         return None
 
     # ---- MODE0: network-wide broadcast ----
@@ -397,7 +398,7 @@ class CrossCoreSyncContainer:
         info.setVec0.append(ev)
         wait_infos = [self._get_info(group, wait_idx, flag_id) for wait_idx in range(VEC_SUB_BLOCKDIM)]
         for wait_info in wait_infos:
-            wait_info.waitVec.append(ev)
+            wait_info.wait_vec.append(ev)
 
     # ---- MODE1: two vector cores in a group wait for each other ----
     def _set_mode1(self, flag_id: int, core_name: str, ev: "SyncEvent") -> None:
@@ -407,12 +408,12 @@ class CrossCoreSyncContainer:
             return
         peer_idx = 1 - idx if idx in (0, 1) else idx
         peer_info = self._get_info(group, peer_idx, flag_id)
-        if peer_info.setVec1:
-            blv = peer_info.setVec1.pop(0)
-            self._get_info(group, idx, flag_id).waitVec.append(blv)
-            peer_info.waitVec.append(blv)
+        if peer_info.set_vec1:
+            blv = peer_info.set_vec1.popleft()
+            self._get_info(group, idx, flag_id).wait_vec.append(blv)
+            peer_info.wait_vec.append(blv)
             return
-        self._get_info(group, idx, flag_id).setVec1.append(ev)
+        self._get_info(group, idx, flag_id).set_vec1.append(ev)
 
     # ---- MODE2: vector core and cube core wait for each other ----
     def _set_mode2(self, flag_id: int, core_name: str, ev: "SyncEvent", vec_sub_block_dim: int) -> None:
@@ -421,31 +422,31 @@ class CrossCoreSyncContainer:
             return
         group, idx, kind = self._core_location(core_name)
         info = self._get_info(group, idx, flag_id)
-        info.setVec2.append(ev)
+        info.set_vec2.append(ev)
 
         if vec_sub_block_dim == 1:
             if kind == "CUBE":
                 aiv_idx = idx // MIX_SUB_BLOCKDIM
-                self._get_info(group, aiv_idx, flag_id).waitVec.append(ev)
-                info.setVec2.pop()
+                self._get_info(group, aiv_idx, flag_id).wait_vec.append(ev)
+                info.set_vec2.pop()
             else:
                 aic_idx = VEC_SUB_BLOCKDIM
-                self._get_info(group, aic_idx, flag_id).waitVec.append(ev)
-                info.setVec2.pop()
+                self._get_info(group, aic_idx, flag_id).wait_vec.append(ev)
+                info.set_vec2.pop()
         else:
             if kind == "CUBE":
-                self._get_info(group, idx - 2, flag_id).waitVec.append(ev)
-                self._get_info(group, idx - 1, flag_id).waitVec.append(ev)
-                info.setVec2.pop()
+                self._get_info(group, idx - 2, flag_id).wait_vec.append(ev)
+                self._get_info(group, idx - 1, flag_id).wait_vec.append(ev)
+                info.set_vec2.pop()
             else:
                 peer_idx = 1 - idx if idx in (0, 1) else idx
                 peer_info = self._get_info(group, peer_idx, flag_id)
-                if not peer_info.setVec2:
+                if not peer_info.set_vec2:
                     return
-                vt = peer_info.setVec2.pop(0)
+                vt = peer_info.set_vec2.popleft()
                 aic_idx = VEC_SUB_BLOCKDIM
-                self._get_info(group, aic_idx, flag_id).waitVec.append(vt)
-                info.setVec2.pop()
+                self._get_info(group, aic_idx, flag_id).wait_vec.append(vt)
+                info.set_vec2.pop()
 
     # ---- MODE4: vector core and cube core in a block wait for each other ----
     def _set_mode4(self, sync_id: int, core_name: str, ev: "SyncEvent", vec_sub_block_dim: int) -> None:
@@ -461,24 +462,24 @@ class CrossCoreSyncContainer:
         if vec_sub_block_dim == 1:
             if kind == "CUBE":
                 aiv_idx = idx // MIX_SUB_BLOCKDIM
-                self._get_info(group, aiv_idx, sync_id).intrablockwaitVec.append(ev)
+                self._get_info(group, aiv_idx, sync_id).intra_block_wait_vec.append(ev)
             else:
                 aic_idx = VEC_SUB_BLOCKDIM
-                self._get_info(group, aic_idx, sync_id).intrablockwaitVec.append(ev)
+                self._get_info(group, aic_idx, sync_id).intra_block_wait_vec.append(ev)
             info.setVec4.pop()
         else:
             if kind == "CUBE":
                 if sync_id <= 15:
-                    self._get_info(group, idx - 2, sync_id).intrablockwaitVec.append(ev)
+                    self._get_info(group, idx - 2, sync_id).intra_block_wait_vec.append(ev)
                 elif 16 <= sync_id <= 31:
-                    self._get_info(group, idx - 1, sync_id - 16).intrablockwaitVec.append(ev)
+                    self._get_info(group, idx - 1, sync_id - 16).intra_block_wait_vec.append(ev)
                 info.setVec4.pop()
             else:
                 aic_idx = VEC_SUB_BLOCKDIM
                 if idx == 0:  # VEC0
-                    self._get_info(group, aic_idx, sync_id).intrablockwaitVec.append(ev)
+                    self._get_info(group, aic_idx, sync_id).intra_block_wait_vec.append(ev)
                 else:  # VEC1
-                    self._get_info(group, aic_idx, sync_id + 16).intrablockwaitVec.append(ev)
+                    self._get_info(group, aic_idx, sync_id + 16).intra_block_wait_vec.append(ev)
                 info.setVec4.pop()
 
     def process_intra_block_event(self, kernel: "KernelScope", ev: "SyncEvent") -> List["Violation"]:
@@ -504,7 +505,7 @@ class CrossCoreSyncContainer:
             ]
         is_set = ev.op in ("SET_INTRA_BLOCK", "SET_INTRA_BLOCKI")
         if is_set:
-            # SET: push into container; _set_mode4 routes to peer intrablockwaitVec
+            # SET: push into container; _set_mode4 routes to peer intra_block_wait_vec
             self.set_block_sync_info(ev.flag_id, FftsSyncMode.MODE4, ev.core, ev, ev.vec_sub_block_dim)
         else:
             # WAIT: pop from container; empty -> defer to kernel end (out-of-order)
@@ -562,9 +563,9 @@ class CrossCoreSyncContainer:
             for info in flag_map.values():
                 for ev in info.setVec0:
                     result.append((group, idx, kind, ev))
-                for ev in info.setVec1:
+                for ev in info.set_vec1:
                     result.append((group, idx, kind, ev))
-                for ev in info.setVec2:
+                for ev in info.set_vec2:
                     result.append((group, idx, kind, ev))
                 for ev in info.setVec4:
                     result.append((group, idx, kind, ev))
@@ -573,15 +574,15 @@ class CrossCoreSyncContainer:
     def pending_waits(self) -> List[Tuple[int, int, str, "SyncEvent"]]:
         """Collect SET events pushed to WAIT queues but not consumed for kernel-end leak checks.
 
-        ``waitVec`` normally holds signals pushed by SET while waiting for WAIT.
+        ``wait_vec`` normally holds signals pushed by SET while waiting for WAIT.
         """
         result = []
         for (group, idx), flag_map in self._block_sync.items():
             kind = _block_idx_to_core_kind(idx)
             for info in flag_map.values():
-                for ev in info.waitVec:
+                for ev in info.wait_vec:
                     result.append((group, idx, kind, ev))
-                for ev in info.intrablockwaitVec:
+                for ev in info.intra_block_wait_vec:
                     result.append((group, idx, kind, ev))
         return result
 
@@ -804,7 +805,7 @@ class WaitFlagDevRule(SyncRule):
     ops = ("WAIT_FLAG_DEV", "WAIT_FLAG_DEVI")
 
     def check(self, kernel, ev):
-        """WAIT_FLAG_DEV consumes one cross-core signal from waitVec."""
+        """WAIT_FLAG_DEV consumes one cross-core signal from wait_vec."""
         cc = kernel.cross_core.setdefault(ev.flag_id, CrossCoreState())
         hits = []
         set_ev = kernel.ffts_container.get_block_sync_info(ev.flag_id, ev.core)
