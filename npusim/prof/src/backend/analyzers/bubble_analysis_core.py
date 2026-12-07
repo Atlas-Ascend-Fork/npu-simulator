@@ -243,6 +243,18 @@ def _make_sweeps(pipelines: Pipelines, exclude_pipe: str) -> Dict[str, _PipeSwee
     return {pipe: _PipeSweep(events) for pipe, events in pipelines.items() if pipe != exclude_pipe}
 
 
+_CUBE_CORE_TYPES = frozenset({"AIC", "cubecore"})
+_VECTOR_CORE_TYPES = frozenset({"AIV0", "AIV1", "veccore"})
+
+
+def _is_cube_core(core_type: str) -> bool:
+    return core_type in _CUBE_CORE_TYPES
+
+
+def _is_vector_core(core_type: str) -> bool:
+    return core_type in _VECTOR_CORE_TYPES
+
+
 def build_concurrent_state(
     sweeps: Dict[str, _PipeSweep], window_start: int, window_end: int, core_type: str
 ) -> ConcurrentState:
@@ -261,12 +273,12 @@ def build_concurrent_state(
     state.cachemiss_active = active(PIPE_CACHEMISS)
     state.flowctrl_active = active(PIPE_FLOWCTRL)
 
-    if core_type == "veccore":
-        state.mte3_coverage = cov(PIPE_MTE3)
-    elif core_type == "cubecore":
+    if _is_cube_core(core_type):
         state.mte1_coverage = cov(PIPE_MTE1)
         state.cube_coverage = cov(PIPE_CUBE)
         state.fixpipe_coverage = cov(PIPE_FIXPIPE)
+    elif _is_vector_core(core_type):
+        state.mte3_coverage = cov(PIPE_MTE3)
 
     return state
 
@@ -651,7 +663,7 @@ def _default_result(ctx: GapContext) -> BubbleResult:
 
 
 def classify_gap(ctx: GapContext, core_type: str) -> BubbleResult:
-    if core_type == "cubecore":
+    if _is_cube_core(core_type):
         return _classify_gap_cube(ctx)
     return _classify_gap_vec(ctx)
 
@@ -784,7 +796,7 @@ def _build_core_report(core_id, core_type, main_pipeline_name, total_duration, b
 
 
 def analyze_pipelines(pipelines: Pipelines, core_id: str, core_type: str, total_duration: int) -> CoreReport:
-    if core_type == "AIC":
+    if _is_cube_core(core_type):
         main_pipe = PIPE_CUBE
         main_pipeline_name = "CUBE"
     else:
