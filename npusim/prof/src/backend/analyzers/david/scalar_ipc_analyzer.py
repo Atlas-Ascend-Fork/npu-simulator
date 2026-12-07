@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from typing import Any
+from typing import Any, Optional
 
 from npusim.prof.src.common.biprof_enum import InstrType
 from npusim.prof.src.backend.database import database_handler
@@ -86,18 +86,29 @@ class Ascend950ScalarInstructionPerCycleAnalyzer(IAnalyzer):
 
     def process(self) -> None:
         self.make_indices()
+        try:
+            self._process_scalar_ipc()
+        finally:
+            self.drop_indices()
+
+    def _process_scalar_ipc(self) -> None:
         ipc_per_core = []
         for core_id in self.get_active_cores():
-            ipc_per_subcore = []
-            for core_type_id in self.get_active_core_types():
-                stats = self.get_stats(core_id, core_type_id)
-                dispatched_instrs_count = stats["InstrCount"]
-                cycles = stats["TickDifference"]
-                if not cycles:
-                    continue
-                ipc = dispatched_instrs_count / cycles
-                ipc_per_subcore.append(ipc)
-            ipc_per_core.append(sum(ipc_per_subcore) / len(ipc_per_subcore))
-        ipc = round(sum(ipc_per_core) / len(ipc_per_core), 2)
+            core_ipc = self._calc_core_ipc(core_id)
+            if core_ipc is not None:
+                ipc_per_core.append(core_ipc)
+        ipc = round(sum(ipc_per_core) / len(ipc_per_core), 2) if ipc_per_core else 0.0
         self.save_ipc_metric_value(ipc)
-        self.drop_indices()
+
+    def _calc_core_ipc(self, core_id: int) -> Optional[float]:
+        ipc_per_subcore = []
+        for core_type_id in self.get_active_core_types():
+            stats = self.get_stats(core_id, core_type_id)
+            dispatched_instrs_count = stats["InstrCount"]
+            cycles = stats["TickDifference"]
+            if not cycles:
+                continue
+            ipc_per_subcore.append(dispatched_instrs_count / cycles)
+        if not ipc_per_subcore:
+            return None
+        return sum(ipc_per_subcore) / len(ipc_per_subcore)
