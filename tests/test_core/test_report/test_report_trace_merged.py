@@ -156,7 +156,8 @@ class MergeChipTests(unittest.TestCase):
             _build_multi_chip_layout(root, chips=(0,), kernels=(0,), cores=(0, 1))
             out = str(root / "out.json")
             merge_chip(str(root / "chip0_result"), "kernel_0_reports", out)
-            data = json.load(open(out))
+            with open(out, encoding="utf-8") as f:
+                data = json.load(f)
             for name in _pnames(data):
                 self.assertRegex(name, r"^CORE\d+\.(AIC|AIV0|AIV1)$", f"bad pid: {name}")
 
@@ -179,7 +180,8 @@ class MergeChipTests(unittest.TestCase):
 
             out = str(root / "out.json")
             merge_chip(str(root / "chip0_result"), "kernel_0_reports", out)
-            events = json.load(open(out))["traceEvents"]
+            with open(out, encoding="utf-8") as f:
+                events = json.load(f)["traceEvents"]
             names = [e.get("name") for e in events]
             self.assertEqual(names.count("only_in_shard_1"), 1, "shard 1 events must be merged")
             # Events from the base file must still be present alongside it.
@@ -191,7 +193,8 @@ class MergeChipTests(unittest.TestCase):
             _build_multi_chip_layout(root, chips=(0,), kernels=(0,), cores=(0,))
             out = str(root / "out.json")
             merge_chip(str(root / "chip0_result"), "kernel_0_reports", out)
-            data = json.load(open(out))
+            with open(out, encoding="utf-8") as f:
+                data = json.load(f)
             tids = {e.get("tid") for e in data["traceEvents"] if e.get("tid")}
             self.assertFalse(any("_SLOT" in t for t in tids))
             for e in data["traceEvents"]:
@@ -205,7 +208,8 @@ class MergeChipTests(unittest.TestCase):
             _build_multi_chip_layout(root, chips=(0,), kernels=(0,), cores=(0, 1, 2))
             out = str(root / "out.json")
             merge_chip(str(root / "chip0_result"), "kernel_0_reports", out)
-            data = json.load(open(out))
+            with open(out, encoding="utf-8") as f:
+                data = json.load(f)
             si = _sort_indices(data)
             vals = sorted(si.values())
             self.assertEqual(vals, list(range(1, len(vals) + 1)))
@@ -233,7 +237,8 @@ class MergeChipTests(unittest.TestCase):
             (core_dir / "trace_core0.json").write_text(json.dumps(trace))
             out = str(root / "out.json")
             merge_chip(str(root / "chip0_result"), "kernel_0_reports", out)
-            data = json.load(open(out))
+            with open(out, encoding="utf-8") as f:
+                data = json.load(f)
             flows = [e for e in data["traceEvents"] if e.get("ph") in ("s", "f")]
             self.assertEqual(len(flows), 2)
             self.assertEqual(flows[0]["id"], flows[1]["id"])
@@ -257,7 +262,8 @@ class MergeChipTests(unittest.TestCase):
                 (core_dir / f"trace_core{core_idx}.json").write_text(json.dumps(trace))
             out = str(root / "out.json")
             merge_chip(str(root / "chip0_result"), "kernel_0_reports", out)
-            data = json.load(open(out))
+            with open(out, encoding="utf-8") as f:
+                data = json.load(f)
             flows = [e for e in data["traceEvents"] if e.get("ph") in ("s", "f")]
             self.assertEqual(len(flows), 2)
             self.assertEqual(flows[0]["id"], flows[1]["id"])
@@ -268,7 +274,8 @@ class MergeChipTests(unittest.TestCase):
             _build_multi_chip_layout(root, chips=(0,), kernels=(0,), cores=(0,))
             out = str(root / "out.json")
             merge_chip(str(root / "chip0_result"), "kernel_0_reports", out)
-            data = json.load(open(out))
+            with open(out, encoding="utf-8") as f:
+                data = json.load(f)
             self.assertEqual(data["displayTimeUnit"], "ns")
             self.assertEqual(data["profilingType"], "op")
             self.assertEqual(data["schemaVersion"], 1)
@@ -288,7 +295,8 @@ class MergeFlowScopeTests(unittest.TestCase):
             _build_multi_chip_layout(root, chips=(0, 1), kernels=(0, 1), cores=(0,))
             out = str(root / "trace_allchips.json")
             merge_all(str(root), out)
-            events = json.load(open(out))["traceEvents"]
+            with open(out, encoding="utf-8") as f:
+                events = json.load(f)["traceEvents"]
             flows = [e for e in events if e.get("ph") in ("s", "f")]
             pairs = {}
             for e in flows:
@@ -313,7 +321,8 @@ class MergeAllTests(unittest.TestCase):
             _build_multi_chip_layout(root)
             out = str(root / "trace_allchips.json")
             merge_all(str(root), out)
-            data = json.load(open(out))
+            with open(out, encoding="utf-8") as f:
+                data = json.load(f)
             for name in _pnames(data):
                 self.assertRegex(
                     name,
@@ -327,7 +336,8 @@ class MergeAllTests(unittest.TestCase):
             _build_multi_chip_layout(root, chips=(0, 1), kernels=(0, 1))
             out = str(root / "trace_allchips.json")
             stats = merge_all(str(root), out)
-            data = json.load(open(out))
+            with open(out, encoding="utf-8") as f:
+                data = json.load(f)
             chips = {p.split(".")[0] for p in _pnames(data)}
             kerns = {p.split(".")[1] for p in _pnames(data)}
             self.assertEqual(chips, {"CHIP0", "CHIP1"})
@@ -340,7 +350,8 @@ class MergeAllTests(unittest.TestCase):
             _build_multi_chip_layout(root, chips=(0, 1), kernels=(0,))
             out = str(root / "trace_allchips.json")
             merge_all(str(root), out)
-            data = json.load(open(out))
+            with open(out, encoding="utf-8") as f:
+                data = json.load(f)
             si = _sort_indices(data)
             c0_max = max(v for k, v in si.items() if k.startswith("CHIP0."))
             c1_min = min(v for k, v in si.items() if k.startswith("CHIP1."))
@@ -370,7 +381,8 @@ class MergeAllTests(unittest.TestCase):
             _build_single_chip_layout(root)
             out = str(root / "trace_allchips.json")
             merge_all(str(root), out)
-            data = json.load(open(out))
+            with open(out, encoding="utf-8") as f:
+                data = json.load(f)
             for name in _pnames(data):
                 self.assertTrue(name.startswith("CHIP0.KERNEL0."))
 
