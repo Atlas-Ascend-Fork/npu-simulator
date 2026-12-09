@@ -194,6 +194,40 @@ def build_family_map(trace_events):
     return family_map
 
 
+def _numeric_thread_ids(core_events, family_map):
+    """Keep local numeric thread IDs distinct when source processes coalesce.
+
+    Original TIDs are only unique within a PID. Reserve all native numbers first
+    so remapping an early collision cannot steal a later track's native number.
+    String TIDs retain the existing named-track/slot-stripping behavior.
+
+    This mapping is local to one cached core trace. The caller invokes it anew
+    for each chip/kernel/core and includes that scope in the output PID, so
+    source PID/TID values may safely repeat in other cached core traces.
+    """
+    identities = {}
+    next_ids = {}
+    for event in core_events:
+        if event.get("ph") == "M" and event.get("name") == "process_name":
+            continue
+        tid = event.get("tid")
+        if type(tid) is not int:
+            continue
+        pid = event.get("pid")
+        family = family_map.get(pid, FALLBACK_FAMILY)
+        identities.setdefault((family, pid, tid), tid)
+        next_ids[family] = max(next_ids.get(family, 0), tid + 1)
+    used = set()
+    for identity, tid in identities.items():
+        family = identity[0]
+        if (family, tid) in used:
+            tid = next_ids[family]
+            next_ids[family] += 1
+            identities[identity] = tid
+        used.add((family, tid))
+    return identities
+
+
 def _remap_core_events(
     core_events,
     core_idx,
@@ -214,7 +248,9 @@ def _remap_core_events(
       the new pid via ``make_pid_func(core_idx, family)``.
     - The first time a new pid is seen, emit a ``process_sort_index``
       followed by a ``process_name`` metadata event.
-    - Strip ``_SLOTnn`` from ``tid`` and ``args.task_id``.
+    - Preserve numeric thread identity across original processes, remapping
+      collisions within each output family (including valid TID zero).
+    - Strip ``_SLOTnn`` from string ``tid`` and ``args.task_id``.
     - Namespace flow event (``s``/``f``) ids with ``flow_scope`` when given.
       The scope must identify the source DB (chip/kernel), never the
       destination pid or core: one flow can legitimately have its two
@@ -224,6 +260,7 @@ def _remap_core_events(
 
     Mutates ``emitted_pids`` and appends to ``merged_events`` in place.
     """
+    numeric_tids = _numeric_thread_ids(core_events, family_map)
     for e in core_events:
         ph = e.get("ph")
 
@@ -257,10 +294,13 @@ def _remap_core_events(
             )
             emitted_pids.add(new_pid)
 
+        original_pid = e.get("pid")
         e["pid"] = new_pid
 
         tid = e.get("tid")
-        if tid:
+        if type(tid) is int:
+            e["tid"] = numeric_tids[(family, original_pid, tid)]
+        elif tid:
             e["tid"] = strip_slot(tid)
 
         args = e.get("args")

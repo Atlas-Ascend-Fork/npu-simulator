@@ -12,11 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Static VF_SIMT IPC for summary and call events.
-
-SIMT leaf events are not displayed by the legacy ordinary trace. Their dynamic
-IPC and assembly-export tables therefore have no consumers in this module.
-"""
+"""Static VF_SIMT IPC for summary and call events."""
 
 from npusim.prof_demo.database import database_handler
 from npusim.prof_demo.analysis.vf import VfCallAnalyzerBase, VF_CLASS_EXECUTION, VF_CLASS_LOAD_STORE, VF_CLASS_BRANCH

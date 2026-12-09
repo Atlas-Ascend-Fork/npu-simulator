@@ -110,6 +110,8 @@ _PROJECTION_KEYS = (
     "loop0_lp_size",
     "loop0_rp_size",
     "branch_efficiency",
+    "warp_id",
+    "sch_id",
 )
 
 
@@ -165,6 +167,10 @@ def load_extend_params() -> Dict[int, dict]:
             raise ValueError(
                 f"Missing ExtendParams keys on ExecInstrId={row['ExecInstrId']}: {', '.join(sorted(missing))}"
             )
+        for key in ("warp_id", "sch_id"):
+            identifier = value.get(key)
+            if type(identifier) is not int or identifier < 0:
+                value.pop(key, None)
         _add_derived_metrics(str(row["ExecInstrName"]), value)
         result[int(row["ExecInstrId"])] = value
 

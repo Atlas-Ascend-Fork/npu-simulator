@@ -518,7 +518,7 @@ INNER JOIN ExecutedInstructions
 
 DROP VIEW IF EXISTS SIMTGMPatterns;
 CREATE VIEW SIMTGMPatterns AS
-SELECT  ExecutedInstructions.ExecInstrId AS ExecInstrId,
+SELECT DISTINCT ExecutedInstructions.ExecInstrId AS ExecInstrId,
         (SIMTRegisterRead.Bias / 4) AS ThreadId,
         SIMTRegisterRead.RegIndex AS RegIndex,
         SIMTRegisterRead.ProcessedAddress AS ProcessedAddress,

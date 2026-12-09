@@ -14,7 +14,7 @@
 # limitations under the License.
 
 import json
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 
 class ExtendParams:
@@ -315,3 +315,13 @@ class ExtendParams:
     @property
     def branch_efficiency(self) -> Optional[int]:
         return self._data.get("branch_efficiency")
+
+    def simt_identity(self) -> Dict[str, int]:
+        if not isinstance(self._data, dict):
+            return {}
+        ids = {}
+        for key in ("warp_id", "sch_id"):
+            value = self.get(key)
+            if type(value) is int and value >= 0:
+                ids[key] = value
+        return ids

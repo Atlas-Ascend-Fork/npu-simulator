@@ -24,9 +24,19 @@ from npusim.prof_demo.enums import CoreType, InstrType, InstrQueueType, CTSectio
 from npusim.prof_demo.analysis.dependencies import PipeDependencyCategory
 from npusim.prof_demo.database import database_handler, BackendDBManager
 from npusim.prof_demo.config import config
-from npusim.prof_demo.utils import asdict_nocopy, decompose_instr_id, get_tick_to_us_coeff, ChromeTracingUtils
+from npusim.prof_demo.utils import (
+    ChromeTracingUtils,
+    asdict_nocopy,
+    decompose_instr_id,
+    get_cube_instruction_attrs,
+    get_dma_instruction_attrs,
+    get_fixp_instruction_attrs,
+    get_tick_to_us_coeff,
+    get_vf_instruction_attrs,
+)
 
 TraceId = Union[int, str]
+RVEC_PIPES = (InstrType.RVECEX, InstrType.RVECLP, InstrType.RVECSU, InstrType.RVECST, InstrType.RVECLD)
 EVENT_PHASE_COMPLETE = "X"
 EVENT_PHASE_INSTANT = "i"
 EVENT_PHASE_METADATA = "M"
@@ -166,6 +176,113 @@ class FlowEventDetails:
     category_id: Optional[int]
 
 
+_INSTRS_BY_UNIT_PIPE_SQL = f"""
+SELECT ExecutedInstructions.SourceInstrAddr AS Addr,
+        ExecutedInstructions.ExecInstrId AS Id,
+        ExecutedInstructions.ExecInstrTickStart AS Start,
+        ExecutedInstructions.ExecInstrTickEnd AS End,
+        ExecutedInstructions.ExecInstrName AS Name,
+        ExecutedInstructions.InstrTypeId AS TypeId,
+        EP.warp_id AS WarpId, EP.sch_id AS SchedulerId,
+        ExecutedInstructions.ExecInstrIsSynchronization
+            AS IsSynchronization,
+        {_group_scoped_projection("processed_bytes", "VecProcessedBytes", VECTOR_PARAM_INSTRS)},
+        {_group_scoped_projection("processed_elements", "VecProcessedElements", VECTOR_PARAM_INSTRS)},
+        {_group_scoped_projection("vector_utilization", "VectorUtilization", VECTOR_PARAM_INSTRS)},
+
+        {_group_scoped_projection("burst_number", "DmaMovSimpleBurstNumber", DMA_SIMPLE_PARAM_INSTRS)},
+        {_group_scoped_projection("burst_len", "DmaMovSimpleBurstLength", DMA_SIMPLE_PARAM_INSTRS)},
+        {_group_scoped_projection("src_stride", "DmaMovSimpleSrcStride", DMA_SIMPLE_PARAM_INSTRS)},
+        {_group_scoped_projection("dst_stride", "DmaMovSimpleDstStride", DMA_SIMPLE_PARAM_INSTRS)},
+        {_group_scoped_projection("sub_block_id", "DmaMovSubBlockId", DMA_SIMPLE_PARAM_INSTRS)},
+
+        {_group_scoped_projection("n", "DmaMovMultiN", DMA_MULTI_PARAM_INSTRS)},
+        {_group_scoped_projection("d", "DmaMovMultiD", DMA_MULTI_PARAM_INSTRS)},
+
+        {_group_scoped_projection("m_start_pos", "DmaMovLoad2dMStartPos", DMA_2D_PARAM_INSTRS)},
+        {_group_scoped_projection("k_start_pos", "DmaMovLoad2dKStartPos", DMA_2D_PARAM_INSTRS)},
+        {_group_scoped_projection("m_step", "DmaMovLoad2dMStep", DMA_2D_PARAM_INSTRS)},
+        {_group_scoped_projection("k_step", "DmaMovLoad2dKStep", DMA_2D_PARAM_INSTRS)},
+
+        {_group_scoped_projection("m_step", "DmaMovLoad3dMStep", DMA_3D_PARAM_INSTRS)},
+        {_group_scoped_projection("k_step", "DmaMovLoad3dKStep", DMA_3D_PARAM_INSTRS)},
+        {_group_scoped_projection("dst_mem", "DmaMovLoad3dDst", DMA_3D_PARAM_INSTRS)},
+
+        {_group_scoped_projection("loop0_size", "DmaMovNdDmaLoop0Size", DMA_ND_PARAM_INSTRS)},
+        {_group_scoped_projection("loop1_size", "DmaMovNdDmaLoop1Size", DMA_ND_PARAM_INSTRS)},
+        {_group_scoped_projection("loop2_size", "DmaMovNdDmaLoop2Size", DMA_ND_PARAM_INSTRS)},
+        {_group_scoped_projection("loop3_size", "DmaMovNdDmaLoop3Size", DMA_ND_PARAM_INSTRS)},
+        {_group_scoped_projection("loop4_size", "DmaMovNdDmaLoop4Size", DMA_ND_PARAM_INSTRS)},
+        {_group_scoped_projection("loop0_lp_size", "DmaMovNdDmaLoop0LpSize", DMA_ND_PARAM_INSTRS)},
+        {_group_scoped_projection("loop0_rp_size", "DmaMovNdDmaLoop0RpSize", DMA_ND_PARAM_INSTRS)},
+
+        {_group_scoped_projection("processed_bytes", "DmaProcessedBytes", DMA_PARAM_INSTRS)},
+        -- Preserve the v5 ExtendParams JSON presentation in trace output;
+        -- the main analysis table retains the full binary REAL value.
+        CASE
+            WHEN DmaMovProcessedBytes.MemoryTraffic IS NULL THEN NULL
+            ELSE CAST(printf('%.15g', DmaMovProcessedBytes.MemoryTraffic) AS REAL)
+        END AS DmaMemoryTraffic,
+        {_group_scoped_projection("processed_bytes", "SIMTLdStProcessedBytes", SIMT_MEM_PARAM_INSTRS)},
+
+        {_group_scoped_projection("m", "MmadM", CUBE_PARAM_INSTRS)},
+        {_group_scoped_projection("k", "MmadK", CUBE_PARAM_INSTRS)},
+        {_group_scoped_projection("n", "MmadN", CUBE_PARAM_INSTRS)},
+        {_group_scoped_projection("matrix_a_dtype", "MatrixADtype", CUBE_PARAM_INSTRS)},
+        {_group_scoped_projection("matrix_b_dtype", "MatrixBDtype", CUBE_PARAM_INSTRS)},
+        {_group_scoped_projection("matrix_c_dtype", "MatrixCDtype", CUBE_PARAM_INSTRS)},
+        NULL AS EnabledMode,
+        {_group_scoped_projection("hw_checks_unit_flag", "HwChecksUnitFlag", CUBE_PARAM_INSTRS)},
+        {_group_scoped_projection("hw_sets_unit_flag", "HwSetsUnitFlag", CUBE_PARAM_INSTRS)},
+        {_group_scoped_projection("gemv_mode_enable", "GEMVModeEnable", CUBE_PARAM_INSTRS)},
+        {_group_scoped_projection("matrix_c_in_bias_table_buffer", "MatrixCInBiasTableBuffer", CUBE_PARAM_INSTRS)},
+        {_group_scoped_projection("matrix_c_init_val", "MatrixCInitVal", CUBE_PARAM_INSTRS)},
+        {_group_scoped_projection("matrix_a_processed_bytes", "MatrixAProcessedBytes", CUBE_PARAM_INSTRS)},
+        {_group_scoped_projection("matrix_b_processed_bytes", "MatrixBProcessedBytes", CUBE_PARAM_INSTRS)},
+        {_group_scoped_projection("matrix_c_processed_bytes", "MatrixCProcessedBytes", CUBE_PARAM_INSTRS)},
+
+        {_group_scoped_projection("n", "FixpN", FIXP_PARAM_INSTRS)},
+        {_group_scoped_projection("m", "FixpM", FIXP_PARAM_INSTRS)},
+        {_group_scoped_projection("l2_cache_ctrl_mode", "FixpL2CacheCtrlMode", FIXP_PARAM_INSTRS)},
+        {_group_scoped_projection("hw_checks_unit_flag", "FixpHwChecksUnitFlag", FIXP_PARAM_INSTRS)},
+        {_group_scoped_projection("hw_sets_unit_flag", "FixpHwSetsUnitFlag", FIXP_PARAM_INSTRS)},
+        {_group_scoped_projection("pre_quant_mode", "FixpPreQuantMode", FIXP_PARAM_INSTRS)},
+        {_group_scoped_projection("pre_relu_mode", "FixpPreReluMode", FIXP_PARAM_INSTRS)},
+        {_group_scoped_projection("pre_clip_relu_mode", "FixpPreClipReluMode", FIXP_PARAM_INSTRS)},
+        {_group_scoped_projection("f32_channel_split_enable", "FixpF32ChannelSplitEnable", FIXP_PARAM_INSTRS)},
+        {_group_scoped_projection("post_clip_relu_mode", "FixpPostClipReluMode", FIXP_PARAM_INSTRS)},
+        {_group_scoped_projection("post_relu_mode", "FixpPostReluMode", FIXP_PARAM_INSTRS)},
+        {_group_scoped_projection("nz2nd_enable", "FixpNZ2NDEnable", FIXP_PARAM_INSTRS)},
+        {_group_scoped_projection("nz2dn_enable", "FixpNZ2DNEnable", FIXP_PARAM_INSTRS)},
+        {_group_scoped_projection("c0_padding_enable", "FixpC0PaddingEnable", FIXP_PARAM_INSTRS)},
+        {_group_scoped_projection("dst_mode", "FixpDstMode", FIXP_PARAM_INSTRS)},
+        {_group_scoped_projection("dst_ub_mask", "FixpDstUBMask", FIXP_PARAM_INSTRS)},
+        {_group_scoped_projection("processed_bytes", "FixpProcessedBytes", FIXP_PARAM_INSTRS)},
+
+        EP.branch_efficiency AS BranchEfficiency,
+
+        VfIPC.ScalarIPC AS VFScalarIPC,
+        VfIPC.ExecIPC AS VFExecIPC,
+        VfIPC.LdStIPC AS VFLdStIPC,
+
+        VfSimtIPC.ExecIPC AS VFSimtExecIPC,
+        VfSimtIPC.LdStIPC AS VFSimtLdStIPC,
+        VfSimtIPC.BranchIPC AS VFSimtBranchIPC
+FROM ExecutedInstructions
+LEFT JOIN main.ExtendParamsProjection AS EP
+ON ExecutedInstructions.ExecInstrId=EP.ExecInstrId
+LEFT JOIN main.DmaMovProcessedBytes
+ON ExecutedInstructions.ExecInstrId=DmaMovProcessedBytes.ExecInstrId
+LEFT JOIN main.VfIPC
+ON VfIPC.ExecInstrId=ExecutedInstructions.ExecInstrId
+LEFT JOIN main.VfSimtIPC
+ON VfSimtIPC.ExecInstrId=ExecutedInstructions.ExecInstrId
+WHERE ExecutedInstructions.ExecInstrCoreId=:core_id AND
+      ExecutedInstructions.CoreTypeId=:core_type_id AND
+      ExecutedInstructions.InstrTypeId=:pipe_id
+"""
+
+
 class DatabaseManager:
     @staticmethod
     def get_cur_core_types(core_id: int) -> List[int]:
@@ -213,119 +330,8 @@ class DatabaseManager:
 
     @staticmethod
     def get_instrs_by_unit_pipe(core_id: int, core_type_id: int, pipe_id: int) -> List[Any]:
-        msg = f"""
-        SELECT ExecutedInstructions.SourceInstrAddr AS Addr,
-                ExecutedInstructions.ExecInstrId AS Id,
-                ExecutedInstructions.ExecInstrTickStart AS Start,
-                ExecutedInstructions.ExecInstrTickEnd AS End,
-                ExecutedInstructions.ExecInstrName AS Name,
-                ExecutedInstructions.InstrTypeId AS TypeId,
-                ExecutedInstructions.ExecInstrIsSynchronization
-                    AS IsSynchronization,
-                {_group_scoped_projection("processed_bytes", "VecProcessedBytes", VECTOR_PARAM_INSTRS)},
-                {_group_scoped_projection("processed_elements", "VecProcessedElements", VECTOR_PARAM_INSTRS)},
-                {_group_scoped_projection("vector_utilization", "VectorUtilization", VECTOR_PARAM_INSTRS)},
-
-                {_group_scoped_projection("burst_number", "DmaMovSimpleBurstNumber", DMA_SIMPLE_PARAM_INSTRS)},
-                {_group_scoped_projection("burst_len", "DmaMovSimpleBurstLength", DMA_SIMPLE_PARAM_INSTRS)},
-                {_group_scoped_projection("src_stride", "DmaMovSimpleSrcStride", DMA_SIMPLE_PARAM_INSTRS)},
-                {_group_scoped_projection("dst_stride", "DmaMovSimpleDstStride", DMA_SIMPLE_PARAM_INSTRS)},
-                {_group_scoped_projection("sub_block_id", "DmaMovSubBlockId", DMA_SIMPLE_PARAM_INSTRS)},
-
-                {_group_scoped_projection("n", "DmaMovMultiN", DMA_MULTI_PARAM_INSTRS)},
-                {_group_scoped_projection("d", "DmaMovMultiD", DMA_MULTI_PARAM_INSTRS)},
-
-                {_group_scoped_projection("m_start_pos", "DmaMovLoad2dMStartPos", DMA_2D_PARAM_INSTRS)},
-                {_group_scoped_projection("k_start_pos", "DmaMovLoad2dKStartPos", DMA_2D_PARAM_INSTRS)},
-                {_group_scoped_projection("m_step", "DmaMovLoad2dMStep", DMA_2D_PARAM_INSTRS)},
-                {_group_scoped_projection("k_step", "DmaMovLoad2dKStep", DMA_2D_PARAM_INSTRS)},
-
-                {_group_scoped_projection("m_step", "DmaMovLoad3dMStep", DMA_3D_PARAM_INSTRS)},
-                {_group_scoped_projection("k_step", "DmaMovLoad3dKStep", DMA_3D_PARAM_INSTRS)},
-                {_group_scoped_projection("dst_mem", "DmaMovLoad3dDst", DMA_3D_PARAM_INSTRS)},
-
-                {_group_scoped_projection("loop0_size", "DmaMovNdDmaLoop0Size", DMA_ND_PARAM_INSTRS)},
-                {_group_scoped_projection("loop1_size", "DmaMovNdDmaLoop1Size", DMA_ND_PARAM_INSTRS)},
-                {_group_scoped_projection("loop2_size", "DmaMovNdDmaLoop2Size", DMA_ND_PARAM_INSTRS)},
-                {_group_scoped_projection("loop3_size", "DmaMovNdDmaLoop3Size", DMA_ND_PARAM_INSTRS)},
-                {_group_scoped_projection("loop4_size", "DmaMovNdDmaLoop4Size", DMA_ND_PARAM_INSTRS)},
-                {_group_scoped_projection("loop0_lp_size", "DmaMovNdDmaLoop0LpSize", DMA_ND_PARAM_INSTRS)},
-                {_group_scoped_projection("loop0_rp_size", "DmaMovNdDmaLoop0RpSize", DMA_ND_PARAM_INSTRS)},
-
-                {_group_scoped_projection("processed_bytes", "DmaProcessedBytes", DMA_PARAM_INSTRS)},
-                -- Preserve the v5 ExtendParams JSON presentation in trace output;
-                -- the main analysis table retains the full binary REAL value.
-                CASE
-                    WHEN DmaMovProcessedBytes.MemoryTraffic IS NULL THEN NULL
-                    ELSE CAST(printf('%.15g', DmaMovProcessedBytes.MemoryTraffic) AS REAL)
-                END AS DmaMemoryTraffic,
-                {_group_scoped_projection("processed_bytes", "SIMTLdStProcessedBytes", SIMT_MEM_PARAM_INSTRS)},
-
-                {_group_scoped_projection("m", "MmadM", CUBE_PARAM_INSTRS)},
-                {_group_scoped_projection("k", "MmadK", CUBE_PARAM_INSTRS)},
-                {_group_scoped_projection("n", "MmadN", CUBE_PARAM_INSTRS)},
-                {_group_scoped_projection("matrix_a_dtype", "MatrixADtype", CUBE_PARAM_INSTRS)},
-                {_group_scoped_projection("matrix_b_dtype", "MatrixBDtype", CUBE_PARAM_INSTRS)},
-                {_group_scoped_projection("matrix_c_dtype", "MatrixCDtype", CUBE_PARAM_INSTRS)},
-                NULL AS EnabledMode,
-                {_group_scoped_projection("hw_checks_unit_flag", "HwChecksUnitFlag", CUBE_PARAM_INSTRS)},
-                {_group_scoped_projection("hw_sets_unit_flag", "HwSetsUnitFlag", CUBE_PARAM_INSTRS)},
-                {_group_scoped_projection("gemv_mode_enable", "GEMVModeEnable", CUBE_PARAM_INSTRS)},
-                {_group_scoped_projection("matrix_c_in_bias_table_buffer", "MatrixCInBiasTableBuffer", CUBE_PARAM_INSTRS)},
-                {_group_scoped_projection("matrix_c_init_val", "MatrixCInitVal", CUBE_PARAM_INSTRS)},
-                {_group_scoped_projection("matrix_a_processed_bytes", "MatrixAProcessedBytes", CUBE_PARAM_INSTRS)},
-                {_group_scoped_projection("matrix_b_processed_bytes", "MatrixBProcessedBytes", CUBE_PARAM_INSTRS)},
-                {_group_scoped_projection("matrix_c_processed_bytes", "MatrixCProcessedBytes", CUBE_PARAM_INSTRS)},
-
-                {_group_scoped_projection("n", "FixpN", FIXP_PARAM_INSTRS)},
-                {_group_scoped_projection("m", "FixpM", FIXP_PARAM_INSTRS)},
-                {_group_scoped_projection("l2_cache_ctrl_mode", "FixpL2CacheCtrlMode", FIXP_PARAM_INSTRS)},
-                {_group_scoped_projection("hw_checks_unit_flag", "FixpHwChecksUnitFlag", FIXP_PARAM_INSTRS)},
-                {_group_scoped_projection("hw_sets_unit_flag", "FixpHwSetsUnitFlag", FIXP_PARAM_INSTRS)},
-                {_group_scoped_projection("pre_quant_mode", "FixpPreQuantMode", FIXP_PARAM_INSTRS)},
-                {_group_scoped_projection("pre_relu_mode", "FixpPreReluMode", FIXP_PARAM_INSTRS)},
-                {_group_scoped_projection("pre_clip_relu_mode", "FixpPreClipReluMode", FIXP_PARAM_INSTRS)},
-                {_group_scoped_projection("f32_channel_split_enable", "FixpF32ChannelSplitEnable", FIXP_PARAM_INSTRS)},
-                {_group_scoped_projection("post_clip_relu_mode", "FixpPostClipReluMode", FIXP_PARAM_INSTRS)},
-                {_group_scoped_projection("post_relu_mode", "FixpPostReluMode", FIXP_PARAM_INSTRS)},
-                {_group_scoped_projection("nz2nd_enable", "FixpNZ2NDEnable", FIXP_PARAM_INSTRS)},
-                {_group_scoped_projection("nz2dn_enable", "FixpNZ2DNEnable", FIXP_PARAM_INSTRS)},
-                {_group_scoped_projection("c0_padding_enable", "FixpC0PaddingEnable", FIXP_PARAM_INSTRS)},
-                {_group_scoped_projection("dst_mode", "FixpDstMode", FIXP_PARAM_INSTRS)},
-                {_group_scoped_projection("dst_ub_mask", "FixpDstUBMask", FIXP_PARAM_INSTRS)},
-                {_group_scoped_projection("processed_bytes", "FixpProcessedBytes", FIXP_PARAM_INSTRS)},
-
-                EP.branch_efficiency AS BranchEfficiency,
-
-                VfIPC.ScalarIPC AS VFScalarIPC,
-                VfIPC.ExecIPC AS VFExecIPC,
-                VfIPC.LdStIPC AS VFLdStIPC,
-
-                VfSimtIPC.ExecIPC AS VFSimtExecIPC,
-                VfSimtIPC.LdStIPC AS VFSimtLdStIPC,
-                VfSimtIPC.BranchIPC AS VFSimtBranchIPC
-        FROM ExecutedInstructions
-        LEFT JOIN main.ExtendParamsProjection AS EP
-        ON ExecutedInstructions.ExecInstrId=EP.ExecInstrId
-        LEFT JOIN main.DmaMovProcessedBytes
-        ON ExecutedInstructions.ExecInstrId=DmaMovProcessedBytes.ExecInstrId
-        LEFT JOIN main.VfIPC
-        ON VfIPC.ExecInstrId=ExecutedInstructions.ExecInstrId
-        LEFT JOIN main.VfSimtIPC
-        ON VfSimtIPC.ExecInstrId=ExecutedInstructions.ExecInstrId
-        WHERE ExecutedInstructions.ExecInstrCoreId=:core_id AND
-              ExecutedInstructions.CoreTypeId=:core_type_id AND
-              ExecutedInstructions.InstrTypeId=:pipe_id
-        """
-        res = database_handler.execute(
-            msg,
-            {
-                "core_id": core_id,
-                "core_type_id": core_type_id,
-                "pipe_id": pipe_id,
-            },
-        )
-        return res.fetchall()
+        params = {"core_id": core_id, "core_type_id": core_type_id, "pipe_id": pipe_id}
+        return database_handler.execute(_INSTRS_BY_UNIT_PIPE_SQL, params).fetchall()
 
     @staticmethod
     def get_sync_public_params() -> Dict[int, List[Tuple[str, Any]]]:
@@ -419,6 +425,25 @@ class InstrTraceBuilder(IBaseTraceBuilder):
         super().__init__()
         self.event_details_map = DatabaseManager.get_pipe_events_maps()
         self.sync_public_params_map = DatabaseManager.get_sync_public_params()
+        self.simt_instrs = defaultdict(list)
+
+    @staticmethod
+    def _get_vector_instruction_attrs(instr: Any) -> List[Tuple[str, Any]]:
+        instr_attrs: List[Tuple[str, Any]] = []
+        if instr["Name"].startswith("SIMT_"):
+            instr_attrs.extend((("warp_id", instr["WarpId"]), ("sch_id", instr["SchedulerId"])))
+        vec_util = ChromeTracingUtils.percents_or_none(instr["VectorUtilization"])
+        branch_efficiency = ChromeTracingUtils.percents_or_none(instr["BranchEfficiency"])
+        instr_attrs.extend(
+            [
+                ("branch_efficiency", branch_efficiency),
+                ("vector_utilization", vec_util),
+                ("processed_bytes", instr["VecProcessedBytes"]),
+                ("processed_elements", instr["VecProcessedElements"]),
+                ("simt_processed_bytes", instr["SIMTLdStProcessedBytes"]),
+            ]
+        )
+        return instr_attrs
 
     def set_inline_instrs_lists(self, instrs: List[Any]) -> List[List[Any]]:
         instrs.sort(key=lambda x: x["Start"])
@@ -454,139 +479,8 @@ class InstrTraceBuilder(IBaseTraceBuilder):
         # temporary hack to make flow events visible
         duration_ticks = max(1, instr["End"] - instr["Start"])
 
-        args: InstructionTracingArgs = InstructionTracingArgs(
-            pid,
-            tid_name,
-            hex(instr["Addr"]),
-            None,
-            None,
-        )
-
-        # Common instruction attributes.
-        # 不再输出 encoding：32 位原始 ISA 编码不对外披露，且在存活的报告路径上
-        # 它只用于显示，没有分析用途。
-        instr_attrs = [
-            ("instr_id", decompose_instr_id(instr["Id"])),
-        ]
-        # 同步指令的 target_pipe / sync_buffer_id / sync_buffer_round 来自
-        # helper 的 SyncPublicParams，不再从 arguments 字符串里解析。
-        instr_attrs.extend(self.sync_public_params_map.get(instr["Id"], ()))
-
-        instr_type = InstrType(instr["TypeId"])
-
-        # SIMD instruction attributes; SIMT leaf events are filtered upstream.
-        if instr_type in [InstrType.RVECEX, InstrType.RVECLP, InstrType.RVECSU, InstrType.RVECST, InstrType.RVECLD]:
-            vec_util = ChromeTracingUtils.percents_or_none(instr["VectorUtilization"])
-            branch_efficiency = ChromeTracingUtils.percents_or_none(instr["BranchEfficiency"])
-            instr_attrs.extend(
-                [
-                    ("branch_efficiency", branch_efficiency),
-                    ("vector_utilization", vec_util),
-                    ("processed_bytes", instr["VecProcessedBytes"]),
-                    ("processed_elements", instr["VecProcessedElements"]),
-                    ("simt_processed_bytes", instr["SIMTLdStProcessedBytes"]),
-                ]
-            )
-
-        # MTE (DMA MOV) instruction attributes
-        elif instr_type in [InstrType.MTE1, InstrType.MTE2, InstrType.MTE3, InstrType.PUSHQ]:
-            instr_attrs.extend(
-                [
-                    ("burst_number", instr["DmaMovSimpleBurstNumber"]),
-                    ("burst_length_bytes", instr["DmaMovSimpleBurstLength"]),
-                    ("src_stride_bytes", instr["DmaMovSimpleSrcStride"]),
-                    ("dst_stride_bytes", instr["DmaMovSimpleDstStride"]),
-                    ("sub_block_id", instr["DmaMovSubBlockId"]),
-                    ("n", instr["DmaMovMultiN"]),
-                    ("d", instr["DmaMovMultiD"]),
-                    ("m_start_pos_bytes", instr["DmaMovLoad2dMStartPos"]),
-                    ("k_start_pos_bytes", instr["DmaMovLoad2dKStartPos"]),
-                    ("m_step_bytes", instr["DmaMovLoad2dMStep"]),
-                    ("k_step_bytes", instr["DmaMovLoad2dKStep"]),
-                    ("m_step_3d_elements", instr["DmaMovLoad3dMStep"]),
-                    ("k_step_3d_elements", instr["DmaMovLoad3dKStep"]),
-                    ("dst", instr["DmaMovLoad3dDst"]),
-                    ("loop0_size", instr["DmaMovNdDmaLoop0Size"]),
-                    ("loop1_size", instr["DmaMovNdDmaLoop1Size"]),
-                    ("loop2_size", instr["DmaMovNdDmaLoop2Size"]),
-                    ("loop3_size", instr["DmaMovNdDmaLoop3Size"]),
-                    ("loop4_size", instr["DmaMovNdDmaLoop4Size"]),
-                    ("loop0_lp_size", instr["DmaMovNdDmaLoop0LpSize"]),
-                    ("loop0_rp_size", instr["DmaMovNdDmaLoop0RpSize"]),
-                    ("processed_bytes", instr["DmaProcessedBytes"]),
-                    ("memory_traffic_gb_sec", instr["DmaMemoryTraffic"]),
-                ]
-            )
-        # CUBE instruction attributes
-        elif instr_type == InstrType.CUBE:
-            instr_attrs.extend(
-                [
-                    ("matrix_dim_m", instr["MmadM"]),
-                    ("matrix_dim_n", instr["MmadN"]),
-                    ("matrix_dim_k", instr["MmadK"]),
-                    ("matrix_a_dtype", instr["MatrixADtype"]),
-                    ("matrix_b_dtype", instr["MatrixBDtype"]),
-                    ("matrix_c_dtype", instr["MatrixCDtype"]),
-                    ("enabled_mode", instr["EnabledMode"]),
-                    ("matrix_c_in_bias_table_buf", instr["MatrixCInBiasTableBuffer"]),
-                    ("hw_checks_unit_flag", instr["HwChecksUnitFlag"]),
-                    ("hw_sets_unit_flag", instr["HwSetsUnitFlag"]),
-                    ("gemv_mode_enable", instr["GEMVModeEnable"]),
-                    ("matrix_c_init_val", instr["MatrixCInitVal"]),
-                    ("matrix_a_processed_bytes", instr["MatrixAProcessedBytes"]),
-                    ("matrix_b_processed_bytes", instr["MatrixBProcessedBytes"]),
-                    ("matrix_c_processed_bytes", instr["MatrixCProcessedBytes"]),
-                ]
-            )
-        # FIXP intruction attributes
-        elif instr_type == InstrType.FIXP:
-            target_ubs = None
-            if instr["FixpDstUBMask"] == 0b01:
-                target_ubs = "0"
-            elif instr["FixpDstUBMask"] == 0b10:
-                target_ubs = "1"
-            elif instr["FixpDstUBMask"] == 0b11:
-                target_ubs = "0, 1"
-
-            instr_attrs.extend(
-                [
-                    ("matrix_dim_m", instr["FixpM"]),
-                    ("matrix_dim_n", instr["FixpN"]),
-                    ("l2_cache_ctrl_mode", instr["FixpL2CacheCtrlMode"]),
-                    ("hw_checks_unit_flag", instr["FixpHwChecksUnitFlag"]),
-                    ("hw_sets_unit_flag", instr["FixpHwSetsUnitFlag"]),
-                    ("pre_quant_mode", instr["FixpPreQuantMode"]),
-                    ("pre_relu_mode", instr["FixpPreReluMode"]),
-                    ("pre_clip_relu_mode", instr["FixpPreClipReluMode"]),
-                    ("f32_channel_split_enable", instr["FixpF32ChannelSplitEnable"]),
-                    ("post_clip_relu_mode", instr["FixpPostClipReluMode"]),
-                    ("post_relu_mode", instr["FixpPostReluMode"]),
-                    ("nz2nd_enable", instr["FixpNZ2NDEnable"]),
-                    ("nz2dn_enable", instr["FixpNZ2DNEnable"]),
-                    ("c0_padding_enable", instr["FixpC0PaddingEnable"]),
-                    ("dst_mode", instr["FixpDstMode"]),
-                    ("target_ubs", target_ubs),
-                    ("processed_bytes", instr["FixpProcessedBytes"]),
-                ]
-            )
-        if instr["Name"] in ["VF", "VFI"]:
-            instr_attrs.extend(
-                [
-                    ("scalar_ipc", ChromeTracingUtils.round_or_none(instr["VFScalarIPC"], 5)),
-                    ("exec_ipc", ChromeTracingUtils.round_or_none(instr["VFExecIPC"], 5)),
-                    ("load_store_ipc", ChromeTracingUtils.round_or_none(instr["VFLdStIPC"], 5)),
-                ]
-            )
-        elif instr["Name"] == "VF_SIMT":
-            instr_attrs.extend(
-                [
-                    ("exec_ipc", ChromeTracingUtils.round_or_none(instr["VFSimtExecIPC"], 5)),
-                    ("load_store_ipc", ChromeTracingUtils.round_or_none(instr["VFSimtLdStIPC"], 5)),
-                    ("branch_ipc", ChromeTracingUtils.round_or_none(instr["VFSimtBranchIPC"], 5)),
-                ]
-            )
-
-        args.setattrs(instr_attrs)
+        args = InstructionTracingArgs(pid, tid_name, hex(instr["Addr"]), None, None)
+        args.setattrs(self._get_instruction_attrs(instr))
         ts = instr["Start"] * self.freq_coeff
         duration_us = duration_ticks * self.freq_coeff
         event_phase = self.get_instr_event_phase(duration_ticks)
@@ -661,8 +555,14 @@ class InstrTraceBuilder(IBaseTraceBuilder):
     def get_pipe_trace(self, core_id: int, core_type_id: int, pipe_id: int) -> List[Any]:
         res: List[Any] = []
         instrs = DatabaseManager.get_instrs_by_unit_pipe(core_id, core_type_id, pipe_id)
-        # Preserve legacy behavior: SIMT leaf instructions are not displayed.
-        instrs = [i for i in instrs if not (50 <= pipe_id <= 54 and i["Name"].startswith("SIMT_"))]
+        if InstrType(pipe_id) in RVEC_PIPES:
+            pipe_instrs = []
+            for instr in instrs:
+                if instr["Name"].startswith("SIMT_") and instr["WarpId"] is not None:
+                    self.simt_instrs[instr["WarpId"]].append(instr)
+                else:
+                    pipe_instrs.append(instr)
+            instrs = pipe_instrs
         instrs = self.set_inline_instrs_lists(instrs)
 
         group = INSTR_TO_QUEUE_TYPE[InstrType(pipe_id)]
@@ -690,12 +590,46 @@ class InstrTraceBuilder(IBaseTraceBuilder):
     def get_json_obj(self, core_id):
         events = []
         for core_type in DatabaseManager.get_cur_core_types(core_id):
+            self.simt_instrs.clear()
             for pipe in DatabaseManager.get_cur_pipes(core_id, core_type):
                 if pipe == InstrType.SCALAR.value:
                     events.extend(self.get_scalar_trace(core_id, core_type))
                 else:
                     events.extend(self.get_pipe_trace(core_id, core_type, pipe))
+            width = len(str(max(self.simt_instrs, default=0)))
+            for warp_id, instrs in sorted(self.simt_instrs.items()):
+                name = f"WARP{warp_id:0{width}d}"
+                pid = self.get_next_process_id(core_id)
+                track = self.make_instr_track_name(CoreType(core_type), InstrQueueType.SIMT, name)
+                warp_events = [self.process_name_event(pid, track)]
+                warp_events += self.get_instr_events(self.set_inline_instrs_lists(instrs), pid, name)
+                events.extend(self.events_asdict(warp_events))
         return events
+
+    def _get_instruction_attrs(self, instr: Any) -> List[Tuple[str, Any]]:
+        # Common instruction attributes.
+        # 不再输出 encoding：32 位原始 ISA 编码不对外披露，且在存活的报告路径上
+        # 它只用于显示，没有分析用途。
+        instr_attrs = [
+            ("instr_id", decompose_instr_id(instr["Id"])),
+        ]
+        # 同步指令的 target_pipe / sync_buffer_id / sync_buffer_round 来自
+        # helper 的 SyncPublicParams，不再从 arguments 字符串里解析。
+        instr_attrs.extend(self.sync_public_params_map.get(instr["Id"], ()))
+
+        instr_type = InstrType(instr["TypeId"])
+
+        # SIMD/SIMT vector instruction attributes.
+        if instr_type in RVEC_PIPES:
+            instr_attrs.extend(self._get_vector_instruction_attrs(instr))
+        elif instr_type in (InstrType.MTE1, InstrType.MTE2, InstrType.MTE3, InstrType.PUSHQ):
+            instr_attrs.extend(get_dma_instruction_attrs(instr))
+        elif instr_type == InstrType.CUBE:
+            instr_attrs.extend(get_cube_instruction_attrs(instr))
+        elif instr_type == InstrType.FIXP:
+            instr_attrs.extend(get_fixp_instruction_attrs(instr))
+        instr_attrs.extend(get_vf_instruction_attrs(instr))
+        return instr_attrs
 
 
 def core_events(core_id):

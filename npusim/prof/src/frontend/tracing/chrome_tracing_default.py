@@ -24,6 +24,12 @@ import re
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
+from npusim.prof_demo.utils import (
+    get_cube_instruction_attrs,
+    get_dma_instruction_attrs,
+    get_fixp_instruction_attrs,
+    get_vf_instruction_attrs,
+)
 from npusim.prof.src.common.biprof_enum import (
     CoreType,
     MemoryType,
@@ -38,6 +44,7 @@ from npusim.prof.src.common.biprof_constants import (
 )
 from npusim.prof.src.backend.database import database_handler
 from npusim.prof.src.backend.database_manager import BackendDBManager
+from npusim.prof.src.common.extend_params import ExtendParams
 from npusim.prof.src.common.logger import final_logger
 from npusim.prof.src.common.utils import (
     asdict_nocopy,
@@ -391,6 +398,171 @@ class WarpUtilTraceBuilder:
         return res
 
 
+_INSTRS_BY_UNIT_PIPE_SQL = """
+SELECT ExecutedInstructions.SourceInstrAddr AS Addr,
+        ExecutedInstructions.ExecInstrId AS Id,
+        ExecutedInstructions.ExecInstrTickStart AS Start,
+        ExecutedInstructions.ExecInstrTickEnd AS End,
+        ExecutedInstructions.ExecInstrName AS Name,
+        ExecutedInstructions.ExecInstrParams AS Params,
+        ExecutedInstructions.ExtendParams AS ExtendParams,
+        ExecutedInstructions.InstrTypeId AS TypeId,
+        SourceInstructions.SourceInstrEncoding AS Encoding,
+        SourceInstructions.SourceInstrText AS Text,
+        CallStackId,
+        SourceFiles.SourceFilePath
+        || ":"
+        || CAST(DebugInfo.DebugInfoLineNum as VARCHAR(10))
+                                AS SrcPath,
+        SourceLines.SourceLine AS SrcLine,
+        DebugInfo.DebugInfoId AS DebugInfoId,
+
+        VectorUtilizations.ProcessedBytes AS VecProcessedBytes,
+        VectorUtilizations.ProcessedElements AS VecProcessedElements,
+        VectorUtilizations.VectorUtilization,
+
+        DmaMovSimpleParams.BurstNumber AS DmaMovSimpleBurstNumber,
+        DmaMovSimpleParams.BurstLength AS DmaMovSimpleBurstLength,
+        DmaMovSimpleParams.SrcStride AS DmaMovSimpleSrcStride,
+        DmaMovSimpleParams.DstStride AS DmaMovSimpleDstStride,
+        DmaMovSimpleParams.SubBlockId AS DmaMovSubBlockId,
+
+        DmaMovMultiParams.N AS DmaMovMultiN,
+        DmaMovMultiParams.D AS DmaMovMultiD,
+
+        DmaMovLoad2dParams.MStartPosition AS DmaMovLoad2dMStartPos,
+        DmaMovLoad2dParams.KStartPosition AS DmaMovLoad2dKStartPos,
+        DmaMovLoad2dParams.MStep AS DmaMovLoad2dMStep,
+        DmaMovLoad2dParams.KStep AS DmaMovLoad2dKStep,
+
+        DmaMovLoad3dParams.MStep AS DmaMovLoad3dMStep,
+        DmaMovLoad3dParams.KStep AS DmaMovLoad3dKStep,
+        DmaMovLoad3dParams.Dst AS DmaMovLoad3dDst,
+
+        DmaMovNdDmaParams.Loop0Size AS DmaMovNdDmaLoop0Size,
+        DmaMovNdDmaParams.Loop1Size AS DmaMovNdDmaLoop1Size,
+        DmaMovNdDmaParams.Loop2Size AS DmaMovNdDmaLoop2Size,
+        DmaMovNdDmaParams.Loop3Size AS DmaMovNdDmaLoop3Size,
+        DmaMovNdDmaParams.Loop4Size AS DmaMovNdDmaLoop4Size,
+        DmaMovNdDmaParams.Loop0LpSize AS DmaMovNdDmaLoop0LpSize,
+        DmaMovNdDmaParams.Loop0RpSize AS DmaMovNdDmaLoop0RpSize,
+
+        DmaMovProcessedBytes.ProcessedBytes AS DmaProcessedBytes,
+        DmaMovProcessedBytes.MemoryTraffic AS DmaMemoryTraffic,
+        SIMTLdStProcessedBytes.ProcessedBytes
+                                     AS SIMTLdStProcessedBytes,
+
+        UBBankConflicts.ReadConflicts,
+        UBBankConflicts.WriteConflicts,
+
+        UbBankConflictsCross.ConflictCount AS ConflictCount,
+        UbBankConflictsCross.ConflictInstrs AS ConflictInstrs,
+
+        SIMTGmAccessMetrics.CacheLineCount,
+        SIMTGmAccessMetrics.CacheLineUtilization,
+        SIMTGmAccessMetrics.MemAccessStride,
+
+        MmadParams.M AS MmadM,
+        MmadParams.K AS MmadK,
+        MmadParams.N AS MmadN,
+        MmadParams.MatrixADtype,
+        MmadParams.MatrixBDtype,
+        MmadParams.MatrixCDtype,
+        MmadParams.EnabledMode,
+        MmadParams.MatrixAL0AAddress,
+        MmadParams.MatrixBL0BAddress,
+        MmadParams.MatrixCAddress,
+        MmadParams.HwChecksUnitFlag,
+        MmadParams.HwSetsUnitFlag,
+        MMadParams.GEMVModeEnable,
+        MMadParams.MatrixCInBiasTableBuffer,
+        MMadParams.MatrixCInitVal,
+        MMadParams.MatrixAProcessedBytes,
+        MMadParams.MatrixBProcessedBytes,
+        MMadParams.MatrixCProcessedBytes,
+
+        FixpParams.N AS FixpN,
+        FixpParams.M AS FixpM,
+        FixpParams.L2CacheCtrlMode AS FixpL2CacheCtrlMode,
+        FixpParams.HwChecksUnitFlag AS FixpHwChecksUnitFlag,
+        FixpParams.HwSetsUnitFlag AS FixpHwSetsUnitFlag,
+        FixpParams.PreQuantMode AS FixpPreQuantMode,
+        FixpParams.PreReluMode AS FixpPreReluMode,
+        FixpParams.PreClipReluMode AS FixpPreClipReluMode,
+        FixpParams.F32ChannelSplitEnable AS FixpF32ChannelSplitEnable,
+        FixpParams.PostClipReluMode AS FixpPostClipReluMode,
+        FixpParams.PostReluMode AS FixpPostReluMode,
+        FixpParams.NZ2NDEnable AS FixpNZ2NDEnable,
+        FixpParams.NZ2DNEnable AS FixpNZ2DNEnable,
+        FixpParams.C0PaddingEnable AS FixpC0PaddingEnable,
+        FixpParams.DstMode AS FixpDstMode,
+        FixpParams.DstUBMask AS FixpDstUBMask,
+        FixpParams.ProcessedBytes AS FixpProcessedBytes,
+
+        SIMTExecutionMasks.BranchEfficiency,
+        SubQueueTypes.SubQueueType AS SubQueueType,
+
+        VfIPC.ScalarIPC AS VFScalarIPC,
+        VfIPC.ExecIPC AS VFExecIPC,
+        VfIPC.LdStIPC AS VFLdStIPC,
+
+        VfSimtIPC.ExecIPC AS VFSimtExecIPC,
+        VfSimtIPC.LdStIPC AS VFSimtLdStIPC,
+        VfSimtIPC.BranchIPC AS VFSimtBranchIPC
+FROM ExecutedInstructions
+{source_join} JOIN SourceInstructions
+ON ExecutedInstructions.SourceInstrAddr=
+    SourceInstructions.SourceInstrAddr
+LEFT JOIN DebugInfo
+ON SourceInstructions.DebugInfoId=DebugInfo.DebugInfoId
+LEFT JOIN SourceLines
+ON DebugInfo.SourceLineId=SourceLines.SourceLineId
+LEFT JOIN SourceFiles
+ON DebugInfo.SourceFileId=SourceFiles.SourceFileId
+LEFT JOIN SubQueueTypes
+ON SubQueueTypes.ExecInstrId=ExecutedInstructions.ExecInstrId
+LEFT JOIN VectorUtilizations
+ON ExecutedInstructions.ExecInstrId=VectorUtilizations.ExecInstrId
+LEFT JOIN UBBankConflicts
+ON ExecutedInstructions.ExecInstrId=UBBankConflicts.ExecInstrId
+LEFT JOIN UbBankConflictsCross
+ON ExecutedInstructions.ExecInstrId
+    =UbBankConflictsCross.ExecInstrId
+LEFT JOIN DmaMovProcessedBytes
+ON DmaMovProcessedBytes.ExecInstrId=ExecutedInstructions.ExecInstrId
+LEFT JOIN DmaMovSimpleParams
+ON DmaMovSimpleParams.ExecInstrId=ExecutedInstructions.ExecInstrId
+LEFT JOIN DmaMovLoad2dParams
+ON DmaMovLoad2dParams.ExecInstrId=ExecutedInstructions.ExecInstrId
+LEFT JOIN DmaMovLoad3dParams
+ON DmaMovLoad3dParams.ExecInstrId=ExecutedInstructions.ExecInstrId
+LEFT JOIN DmaMovMultiParams
+ON DmaMovMultiParams.ExecInstrId=ExecutedInstructions.ExecInstrId
+LEFT JOIN DmaMovNdDmaParams
+ON DmaMovNdDmaParams.ExecInstrId=ExecutedInstructions.ExecInstrId
+LEFT JOIN SIMTGmAccessMetrics
+ON SIMTGmAccessMetrics.ExecInstrId=ExecutedInstructions.ExecInstrId
+LEFT JOIN SIMTLdStProcessedBytes
+ON SIMTLdStProcessedBytes.ExecInstrId
+   =ExecutedInstructions.ExecInstrId
+LEFT JOIN MmadParams
+ON MmadParams.ExecInstrId=ExecutedInstructions.ExecInstrId
+LEFT JOIN FixpParams
+ON FixpParams.ExecInstrId=ExecutedInstructions.ExecInstrId
+LEFT JOIN VfIPC
+ON VfIPC.ExecInstrId=ExecutedInstructions.ExecInstrId
+LEFT JOIN VfSimtIPC
+ON VfSimtIPC.ExecInstrId=ExecutedInstructions.ExecInstrId
+LEFT JOIN SIMTExecutionMasks
+ON SIMTExecutionMasks.ExecInstrId=ExecutedInstructions.ExecInstrId
+LEFT JOIN CallStackIDs
+ON CallStackIDs.SourceInstrAddr = SourceInstructions.SourceInstrAddr
+WHERE ExecutedInstructions.ExecInstrCoreId=:core_id AND
+      ExecutedInstructions.CoreTypeId=:core_type_id AND
+      ExecutedInstructions.InstrTypeId=:pipe_id
+"""
+
+
 class DatabaseManager:
     @staticmethod
     def get_active_core_list() -> List[int]:
@@ -536,177 +708,9 @@ class DatabaseManager:
 
     @staticmethod
     def get_instrs_by_unit_pipe(core_id: int, core_type_id: int, pipe_id: int) -> List[Any]:
-        msg = f"""
-        SELECT ExecutedInstructions.SourceInstrAddr AS Addr,
-                ExecutedInstructions.ExecInstrId AS Id,
-                ExecutedInstructions.ExecInstrTickStart AS Start,
-                ExecutedInstructions.ExecInstrTickEnd AS End,
-                ExecutedInstructions.ExecInstrName AS Name,
-                ExecutedInstructions.ExecInstrParams AS Params,
-                ExecutedInstructions.InstrTypeId AS TypeId,
-                SourceInstructions.SourceInstrEncoding AS Encoding,
-                SourceInstructions.SourceInstrText AS Text,
-                CallStackId,
-                SourceFiles.SourceFilePath
-                || ":"
-                || CAST(DebugInfo.DebugInfoLineNum as VARCHAR(10))
-                                        AS SrcPath,
-                SourceLines.SourceLine AS SrcLine,
-                DebugInfo.DebugInfoId AS DebugInfoId,
-
-                VectorUtilizations.ProcessedBytes AS VecProcessedBytes,
-                VectorUtilizations.ProcessedElements AS VecProcessedElements,
-                VectorUtilizations.VectorUtilization,
-
-                DmaMovSimpleParams.BurstNumber AS DmaMovSimpleBurstNumber,
-                DmaMovSimpleParams.BurstLength AS DmaMovSimpleBurstLength,
-                DmaMovSimpleParams.SrcStride AS DmaMovSimpleSrcStride,
-                DmaMovSimpleParams.DstStride AS DmaMovSimpleDstStride,
-                DmaMovSimpleParams.SubBlockId AS DmaMovSubBlockId,
-
-                DmaMovMultiParams.N AS DmaMovMultiN,
-                DmaMovMultiParams.D AS DmaMovMultiD,
-
-                DmaMovLoad2dParams.MStartPosition AS DmaMovLoad2dMStartPos,
-                DmaMovLoad2dParams.KStartPosition AS DmaMovLoad2dKStartPos,
-                DmaMovLoad2dParams.MStep AS DmaMovLoad2dMStep,
-                DmaMovLoad2dParams.KStep AS DmaMovLoad2dKStep,
-
-                DmaMovLoad3dParams.MStep AS DmaMovLoad3dMStep,
-                DmaMovLoad3dParams.KStep AS DmaMovLoad3dKStep,
-                DmaMovLoad3dParams.Dst AS DmaMovLoad3dDst,
-
-                DmaMovNdDmaParams.Loop0Size AS DmaMovNdDmaLoop0Size,
-                DmaMovNdDmaParams.Loop1Size AS DmaMovNdDmaLoop1Size,
-                DmaMovNdDmaParams.Loop2Size AS DmaMovNdDmaLoop2Size,
-                DmaMovNdDmaParams.Loop3Size AS DmaMovNdDmaLoop3Size,
-                DmaMovNdDmaParams.Loop4Size AS DmaMovNdDmaLoop4Size,
-                DmaMovNdDmaParams.Loop0LpSize AS DmaMovNdDmaLoop0LpSize,
-                DmaMovNdDmaParams.Loop0RpSize AS DmaMovNdDmaLoop0RpSize,
-
-                DmaMovProcessedBytes.ProcessedBytes AS DmaProcessedBytes,
-                DmaMovProcessedBytes.MemoryTraffic AS DmaMemoryTraffic,
-                SIMTLdStProcessedBytes.ProcessedBytes
-                                             AS SIMTLdStProcessedBytes,
-
-                UBBankConflicts.ReadConflicts,
-                UBBankConflicts.WriteConflicts,
-
-                UbBankConflictsCross.ConflictCount AS ConflictCount,
-                UbBankConflictsCross.ConflictInstrs AS ConflictInstrs,
-
-                SIMTGmAccessMetrics.CacheLineCount,
-                SIMTGmAccessMetrics.CacheLineUtilization,
-                SIMTGmAccessMetrics.MemAccessStride,
-
-                MmadParams.M AS MmadM,
-                MmadParams.K AS MmadK,
-                MmadParams.N AS MmadN,
-                MmadParams.MatrixADtype,
-                MmadParams.MatrixBDtype,
-                MmadParams.MatrixCDtype,
-                MmadParams.EnabledMode,
-                MmadParams.MatrixAL0AAddress,
-                MmadParams.MatrixBL0BAddress,
-                MmadParams.MatrixCAddress,
-                MmadParams.HwChecksUnitFlag,
-                MmadParams.HwSetsUnitFlag,
-                MMadParams.GEMVModeEnable,
-                MMadParams.MatrixCInBiasTableBuffer,
-                MMadParams.MatrixCInitVal,
-                MMadParams.MatrixAProcessedBytes,
-                MMadParams.MatrixBProcessedBytes,
-                MMadParams.MatrixCProcessedBytes,
-
-                FixpParams.N AS FixpN,
-                FixpParams.M AS FixpM,
-                FixpParams.L2CacheCtrlMode AS FixpL2CacheCtrlMode,
-                FixpParams.HwChecksUnitFlag AS FixpHwChecksUnitFlag,
-                FixpParams.HwSetsUnitFlag AS FixpHwSetsUnitFlag,
-                FixpParams.PreQuantMode AS FixpPreQuantMode,
-                FixpParams.PreReluMode AS FixpPreReluMode,
-                FixpParams.PreClipReluMode AS FixpPreClipReluMode,
-                FixpParams.F32ChannelSplitEnable AS FixpF32ChannelSplitEnable,
-                FixpParams.PostClipReluMode AS FixpPostClipReluMode,
-                FixpParams.PostReluMode AS FixpPostReluMode,
-                FixpParams.NZ2NDEnable AS FixpNZ2NDEnable,
-                FixpParams.NZ2DNEnable AS FixpNZ2DNEnable,
-                FixpParams.C0PaddingEnable AS FixpC0PaddingEnable,
-                FixpParams.DstMode AS FixpDstMode,
-                FixpParams.DstUBMask AS FixpDstUBMask,
-                FixpParams.ProcessedBytes AS FixpProcessedBytes,
-
-                SIMTExecutionMasks.BranchEfficiency,
-                SubQueueTypes.SubQueueType AS SubQueueType,
-
-                VfIPC.ScalarIPC AS VFScalarIPC,
-                VfIPC.ExecIPC AS VFExecIPC,
-                VfIPC.LdStIPC AS VFLdStIPC,
-
-                VfSimtIPC.ExecIPC AS VFSimtExecIPC,
-                VfSimtIPC.LdStIPC AS VFSimtLdStIPC,
-                VfSimtIPC.BranchIPC AS VFSimtBranchIPC
-        FROM ExecutedInstructions
-        {"INNER" if biprof_ctx.object_file else "LEFT"} JOIN SourceInstructions
-        ON ExecutedInstructions.SourceInstrAddr=
-            SourceInstructions.SourceInstrAddr
-        LEFT JOIN DebugInfo
-        ON SourceInstructions.DebugInfoId=DebugInfo.DebugInfoId
-        LEFT JOIN SourceLines
-        ON DebugInfo.SourceLineId=SourceLines.SourceLineId
-        LEFT JOIN SourceFiles
-        ON DebugInfo.SourceFileId=SourceFiles.SourceFileId
-        LEFT JOIN SubQueueTypes
-        ON SubQueueTypes.ExecInstrId=ExecutedInstructions.ExecInstrId
-        LEFT JOIN VectorUtilizations
-        ON ExecutedInstructions.ExecInstrId=VectorUtilizations.ExecInstrId
-        LEFT JOIN UBBankConflicts
-        ON ExecutedInstructions.ExecInstrId=UBBankConflicts.ExecInstrId
-        LEFT JOIN UbBankConflictsCross
-        ON ExecutedInstructions.ExecInstrId
-            =UbBankConflictsCross.ExecInstrId
-        LEFT JOIN DmaMovProcessedBytes
-        ON DmaMovProcessedBytes.ExecInstrId=ExecutedInstructions.ExecInstrId
-        LEFT JOIN DmaMovSimpleParams
-        ON DmaMovSimpleParams.ExecInstrId=ExecutedInstructions.ExecInstrId
-        LEFT JOIN DmaMovLoad2dParams
-        ON DmaMovLoad2dParams.ExecInstrId=ExecutedInstructions.ExecInstrId
-        LEFT JOIN DmaMovLoad3dParams
-        ON DmaMovLoad3dParams.ExecInstrId=ExecutedInstructions.ExecInstrId
-        LEFT JOIN DmaMovMultiParams
-        ON DmaMovMultiParams.ExecInstrId=ExecutedInstructions.ExecInstrId
-        LEFT JOIN DmaMovNdDmaParams
-        ON DmaMovNdDmaParams.ExecInstrId=ExecutedInstructions.ExecInstrId
-        LEFT JOIN SIMTGmAccessMetrics
-        ON SIMTGmAccessMetrics.ExecInstrId=ExecutedInstructions.ExecInstrId
-        LEFT JOIN SIMTLdStProcessedBytes
-        ON SIMTLdStProcessedBytes.ExecInstrId
-           =ExecutedInstructions.ExecInstrId
-        LEFT JOIN MmadParams
-        ON MmadParams.ExecInstrId=ExecutedInstructions.ExecInstrId
-        LEFT JOIN FixpParams
-        ON FixpParams.ExecInstrId=ExecutedInstructions.ExecInstrId
-        LEFT JOIN VfIPC
-        ON VfIPC.ExecInstrId=ExecutedInstructions.ExecInstrId
-        LEFT JOIN VfSimtIPC
-        ON VfSimtIPC.ExecInstrId=ExecutedInstructions.ExecInstrId
-        LEFT JOIN SIMTExecutionMasks
-        ON SIMTExecutionMasks.ExecInstrId=ExecutedInstructions.ExecInstrId
-        LEFT JOIN CallStackIDs
-        ON CallStackIDs.SourceInstrAddr = SourceInstructions.SourceInstrAddr
-        WHERE ExecutedInstructions.ExecInstrCoreId=:core_id AND
-              ExecutedInstructions.CoreTypeId=:core_type_id AND
-              ExecutedInstructions.InstrTypeId=:pipe_id
-        """
-        res = database_handler.execute(
-            msg,
-            {
-                "core_id": core_id,
-                "core_type_id": core_type_id,
-                "pipe_id": pipe_id,
-            },
-        )
-        return res.fetchall()
+        source_join = "INNER" if biprof_ctx.object_file else "LEFT"
+        params = {"core_id": core_id, "core_type_id": core_type_id, "pipe_id": pipe_id}
+        return database_handler.execute(_INSTRS_BY_UNIT_PIPE_SQL.format(source_join=source_join), params).fetchall()
 
     @staticmethod
     def get_instrs_with_dispatch(core_id: int, core_type_id: int, instr_type_id: int) -> List[Any]:
@@ -1029,6 +1033,40 @@ class InstrTraceBuilder(IBaseTraceBuilder):
             log.warning(f"Failed to read {_EXCLUDE_TOML_PATH}: {e}")
             return set()
 
+    @staticmethod
+    def _get_vector_instruction_attrs(instr: Any) -> List[Tuple[str, Any]]:
+        instr_attrs: List[Tuple[str, Any]] = []
+        is_simt = instr["Name"].startswith("SIMT_")
+        source_available = instr["Text"] is not None
+
+        if is_simt:
+            instr_attrs.extend(ExtendParams.parse(instr["ExtendParams"]).simt_identity().items())
+
+        if is_simt and source_available:
+            sourcename = instr["Text"].split(" ", 1)[0]
+            if "." in sourcename:
+                datatype = sourcename.split(".")[1]
+                instr_attrs.append(("data_type", datatype))
+
+        cache_util = ChromeTracingUtils.percents_or_none(instr["CacheLineUtilization"])
+        vec_util = ChromeTracingUtils.percents_or_none(instr["VectorUtilization"])
+        branch_efficiency = ChromeTracingUtils.percents_or_none(instr["BranchEfficiency"])
+        instr_attrs.extend(
+            [
+                ("cache_line_count", instr["CacheLineCount"]),
+                ("cache_line_utilization", cache_util),
+                ("memory_access_stride", instr["MemAccessStride"]),
+                ("branch_efficiency", branch_efficiency),
+                ("vector_utilization", vec_util),
+                ("processed_bytes", instr["VecProcessedBytes"]),
+                ("processed_elements", instr["VecProcessedElements"]),
+                ("ub_bank_conflicts_read", instr["ReadConflicts"]),
+                ("ub_bank_conflicts_write", instr["WriteConflicts"]),
+                ("simt_processed_bytes", instr["SIMTLdStProcessedBytes"]),
+            ]
+        )
+        return instr_attrs
+
     def filter_instructions(self, instrs: List[Any]) -> List[Any]:
         """Filter out instructions named in exclude_instr.toml."""
         if not self._exclude_set:
@@ -1057,16 +1095,11 @@ class InstrTraceBuilder(IBaseTraceBuilder):
         res = list()
         for instr in instrs:
             if instr["Name"].startswith("SIMT_"):
-                params = instr["Params"]
-                if params is None:
+                warp_id = ExtendParams.parse(instr["ExtendParams"]).simt_identity().get("warp_id")
+                if warp_id is None:
                     res.append(instr)
                     continue
-                match = re.findall(r"\[warpId:\s?(?P<warp_id>[0-9]+)\]", params)
-                if len(match) != 1:
-                    log.warning(f"SIMT instruction has no warpId: {dict(instr)}")
-                    continue
-
-                self.simt_instrs[(core_id, core_type_id)][int(match[0])].append(instr)
+                self.simt_instrs[(core_id, core_type_id)][warp_id].append(instr)
             else:
                 res.append(instr)
         return res
@@ -1108,213 +1141,8 @@ class InstrTraceBuilder(IBaseTraceBuilder):
         # temporary hack to make flow events visible
         duration_ticks = max(1, instr["End"] - instr["Start"])
 
-        args: InstructionTracingArgs = InstructionTracingArgs(
-            pid,
-            tid_name,
-            hex(instr["Addr"]),
-            instr["SrcPath"],
-            instr["SrcLine"],
-        )
-
-        callstack = CallStackUtils.get_instruction_call_stack(self.call_stack_events_map, instr["CallStackId"])
-
-        # Common instruction attributes
-        instr_attrs = [
-            ("instr_id", decompose_instr_id(instr["Id"])[0]),
-            ("arguments", instr["Params"]),
-            ("encoding", instr["Encoding"]),
-        ]
-        if instr["Id"] in self.spr_data_map:
-            instr_attrs.extend(self.spr_data_map[instr["Id"]])
-
-        instr_type = InstrType(instr["TypeId"])
-
-        # SIMD/SIMT Vector instruction attributes
-        if instr_type in [
-            InstrType.RVECEX,
-            InstrType.RVECLP,
-            InstrType.RVECSU,
-            InstrType.RVECST,
-            InstrType.RVECLD,
-        ]:
-            is_simt = instr["Name"].startswith("SIMT_")
-            source_available = instr["Text"] is not None
-
-            if is_simt and source_available:
-                sourcename = instr["Text"].split(" ", 1)[0]
-                if "." in sourcename:
-                    datatype = sourcename.split(".")[1]
-                    instr_attrs.append(("data_type", datatype))
-
-            cache_util = ChromeTracingUtils.percents_or_none(instr["CacheLineUtilization"])
-            vec_util = ChromeTracingUtils.percents_or_none(instr["VectorUtilization"])
-            branch_efficiency = ChromeTracingUtils.percents_or_none(instr["BranchEfficiency"])
-            instr_attrs.extend(
-                [
-                    ("cache_line_count", instr["CacheLineCount"]),
-                    ("cache_line_utilization", cache_util),
-                    ("memory_access_stride", instr["MemAccessStride"]),
-                    ("branch_efficiency", branch_efficiency),
-                    ("vector_utilization", vec_util),
-                    ("processed_bytes", instr["VecProcessedBytes"]),
-                    ("processed_elements", instr["VecProcessedElements"]),
-                    ("ub_bank_conflicts_read", instr["ReadConflicts"]),
-                    ("ub_bank_conflicts_write", instr["WriteConflicts"]),
-                    ("simt_processed_bytes", instr["SIMTLdStProcessedBytes"]),
-                ]
-            )
-
-        # MTE (DMA MOV) instruction attributes
-        elif instr_type in [
-            InstrType.MTE1,
-            InstrType.MTE2,
-            InstrType.MTE3,
-            InstrType.PUSHQ,
-        ]:
-            instr_attrs.extend(
-                [
-                    ("burst_number", instr["DmaMovSimpleBurstNumber"]),
-                    ("burst_length_bytes", instr["DmaMovSimpleBurstLength"]),
-                    ("src_stride_bytes", instr["DmaMovSimpleSrcStride"]),
-                    ("dst_stride_bytes", instr["DmaMovSimpleDstStride"]),
-                    ("sub_block_id", instr["DmaMovSubBlockId"]),
-                    ("n", instr["DmaMovMultiN"]),
-                    ("d", instr["DmaMovMultiD"]),
-                    ("m_start_pos_bytes", instr["DmaMovLoad2dMStartPos"]),
-                    ("k_start_pos_bytes", instr["DmaMovLoad2dKStartPos"]),
-                    ("m_step_bytes", instr["DmaMovLoad2dMStep"]),
-                    ("k_step_bytes", instr["DmaMovLoad2dKStep"]),
-                    ("m_step_3d_elements", instr["DmaMovLoad3dMStep"]),
-                    ("k_step_3d_elements", instr["DmaMovLoad3dKStep"]),
-                    ("dst", instr["DmaMovLoad3dDst"]),
-                    ("loop0_size", instr["DmaMovNdDmaLoop0Size"]),
-                    ("loop1_size", instr["DmaMovNdDmaLoop1Size"]),
-                    ("loop2_size", instr["DmaMovNdDmaLoop2Size"]),
-                    ("loop3_size", instr["DmaMovNdDmaLoop3Size"]),
-                    ("loop4_size", instr["DmaMovNdDmaLoop4Size"]),
-                    ("loop0_lp_size", instr["DmaMovNdDmaLoop0LpSize"]),
-                    ("loop0_rp_size", instr["DmaMovNdDmaLoop0RpSize"]),
-                    ("processed_bytes", instr["DmaProcessedBytes"]),
-                    ("memory_traffic_gb_sec", instr["DmaMemoryTraffic"]),
-                ]
-            )
-        # CUBE instruction attributes
-        elif instr_type == InstrType.CUBE:
-            instr_attrs.extend(
-                [
-                    ("matrix_dim_m", instr["MmadM"]),
-                    ("matrix_dim_n", instr["MmadN"]),
-                    ("matrix_dim_k", instr["MmadK"]),
-                    ("matrix_a_dtype", instr["MatrixADtype"]),
-                    ("matrix_b_dtype", instr["MatrixBDtype"]),
-                    ("matrix_c_dtype", instr["MatrixCDtype"]),
-                    ("enabled_mode", instr["EnabledMode"]),
-                    (
-                        "matrix_a_l0a_address",
-                        ChromeTracingUtils.hex_or_none(instr["MatrixAL0AAddress"]),
-                    ),
-                    (
-                        "matrix_b_l0b_address",
-                        ChromeTracingUtils.hex_or_none(instr["MatrixBL0BAddress"]),
-                    ),
-                    (
-                        "matrix_c_address",
-                        hex(instr["MatrixCAddress"]) if instr["MatrixCAddress"] is not None else None,
-                    ),
-                    ("matrix_c_in_bias_table_buf", instr["MatrixCInBiasTableBuffer"]),
-                    ("hw_checks_unit_flag", instr["HwChecksUnitFlag"]),
-                    ("hw_sets_unit_flag", instr["HwSetsUnitFlag"]),
-                    ("gemv_mode_enable", instr["GEMVModeEnable"]),
-                    ("matrix_c_init_val", instr["MatrixCInitVal"]),
-                    ("matrix_a_processed_bytes", instr["MatrixAProcessedBytes"]),
-                    ("matrix_b_processed_bytes", instr["MatrixBProcessedBytes"]),
-                    ("matrix_c_processed_bytes", instr["MatrixCProcessedBytes"]),
-                ]
-            )
-        # FIXP intruction attributes
-        elif instr_type == InstrType.FIXP:
-            target_ubs = None
-            if instr["FixpDstUBMask"] == 0b01:
-                target_ubs = "0"
-            elif instr["FixpDstUBMask"] == 0b10:
-                target_ubs = "1"
-            elif instr["FixpDstUBMask"] == 0b11:
-                target_ubs = "0, 1"
-
-            instr_attrs.extend(
-                [
-                    ("matrix_dim_m", instr["FixpM"]),
-                    ("matrix_dim_n", instr["FixpN"]),
-                    ("l2_cache_ctrl_mode", instr["FixpL2CacheCtrlMode"]),
-                    ("hw_checks_unit_flag", instr["FixpHwChecksUnitFlag"]),
-                    ("hw_sets_unit_flag", instr["FixpHwSetsUnitFlag"]),
-                    ("pre_quant_mode", instr["FixpPreQuantMode"]),
-                    ("pre_relu_mode", instr["FixpPreReluMode"]),
-                    ("pre_clip_relu_mode", instr["FixpPreClipReluMode"]),
-                    ("f32_channel_split_enable", instr["FixpF32ChannelSplitEnable"]),
-                    ("post_clip_relu_mode", instr["FixpPostClipReluMode"]),
-                    ("post_relu_mode", instr["FixpPostReluMode"]),
-                    ("nz2nd_enable", instr["FixpNZ2NDEnable"]),
-                    ("nz2dn_enable", instr["FixpNZ2DNEnable"]),
-                    ("c0_padding_enable", instr["FixpC0PaddingEnable"]),
-                    ("dst_mode", instr["FixpDstMode"]),
-                    ("target_ubs", target_ubs),
-                    ("processed_bytes", instr["FixpProcessedBytes"]),
-                ]
-            )
-        if instr["Name"] in ["VF", "VFI"]:
-            instr_attrs.extend(
-                [
-                    (
-                        "scalar_ipc",
-                        ChromeTracingUtils.round_or_none(instr["VFScalarIPC"], 5),
-                    ),
-                    (
-                        "exec_ipc",
-                        ChromeTracingUtils.round_or_none(instr["VFExecIPC"], 5),
-                    ),
-                    (
-                        "load_store_ipc",
-                        ChromeTracingUtils.round_or_none(instr["VFLdStIPC"], 5),
-                    ),
-                ]
-            )
-        elif instr["Name"] == "VF_SIMT":
-            instr_attrs.extend(
-                [
-                    (
-                        "exec_ipc",
-                        ChromeTracingUtils.round_or_none(instr["VFSimtExecIPC"], 5),
-                    ),
-                    (
-                        "load_store_ipc",
-                        ChromeTracingUtils.round_or_none(instr["VFSimtLdStIPC"], 5),
-                    ),
-                    (
-                        "branch_ipc",
-                        ChromeTracingUtils.round_or_none(instr["VFSimtBranchIPC"], 5),
-                    ),
-                ]
-            )
-        if instr["ConflictCount"]:
-            instr_attrs.extend(
-                [
-                    ("conflict_count", instr["ConflictCount"]),
-                    (
-                        "conflict_instructions",
-                        re.sub(
-                            r"\b[0-9]+\b",
-                            lambda match: str(decompose_instr_id(int(match.group()))[0]),
-                            instr["ConflictInstrs"],
-                        ),
-                    ),
-                ]
-            )
-        if instr["Id"] in self.sync_wait_times_map:
-            instr_attrs.append(("wait_time", self.sync_wait_times_map[instr["Id"]]))
-
-        instr_attrs.append(("stack", callstack))
-        args.setattrs(instr_attrs)
+        args = InstructionTracingArgs(pid, tid_name, hex(instr["Addr"]), instr["SrcPath"], instr["SrcLine"])
+        args.setattrs(self._get_instruction_attrs(instr))
         ts = instr["Start"] * self.freq_coeff
         duration_us = duration_ticks * self.freq_coeff
         event_phase = self.get_instr_event_phase(duration_ticks)
@@ -1518,6 +1346,7 @@ class InstrTraceBuilder(IBaseTraceBuilder):
         res = []
         core_type_ids = DatabaseManager.get_cur_core_types(core_id)
         for core_type_id in core_type_ids:
+            self.simt_instrs[(core_id, core_type_id)].clear()
             pipes = DatabaseManager.get_cur_pipes(core_id, core_type_id)
             for pipe in pipes:
                 if pipe == InstrType.SCALAR.value:
@@ -1528,7 +1357,7 @@ class InstrTraceBuilder(IBaseTraceBuilder):
 
             warp_id_max_len = len(str(max(simt_instrs.keys(), default=0)))
             prefix = self.make_prefix(CoreType(core_type_id), InstrQueueType.SIMT)
-            for warp_id, instrs in simt_instrs.items():
+            for warp_id, instrs in sorted(simt_instrs.items()):
                 instrs = self.set_inline_instrs_lists(instrs)
                 process_name = f"WARP{str(warp_id).zfill(warp_id_max_len)}"
                 full_process_name = f"{prefix}{process_name}"
@@ -1538,6 +1367,56 @@ class InstrTraceBuilder(IBaseTraceBuilder):
                 future_events += self.get_instr_events(instrs, pid, process_name)
                 res += self.events_asdict(future_events)
         return res
+
+    def _get_instruction_attrs(self, instr: Any) -> List[Tuple[str, Any]]:
+        # Common instruction attributes
+        instr_attrs = [
+            ("instr_id", decompose_instr_id(instr["Id"])[0]),
+            ("arguments", instr["Params"]),
+            ("encoding", instr["Encoding"]),
+        ]
+        if instr["Id"] in self.spr_data_map:
+            instr_attrs.extend(self.spr_data_map[instr["Id"]])
+
+        instr_type = InstrType(instr["TypeId"])
+
+        # SIMD/SIMT Vector instruction attributes
+        if instr_type in [
+            InstrType.RVECEX,
+            InstrType.RVECLP,
+            InstrType.RVECSU,
+            InstrType.RVECST,
+            InstrType.RVECLD,
+        ]:
+            instr_attrs.extend(self._get_vector_instruction_attrs(instr))
+        elif instr_type in (InstrType.MTE1, InstrType.MTE2, InstrType.MTE3, InstrType.PUSHQ):
+            instr_attrs.extend(get_dma_instruction_attrs(instr))
+        elif instr_type == InstrType.CUBE:
+            instr_attrs.extend(get_cube_instruction_attrs(instr, include_addresses=True))
+        elif instr_type == InstrType.FIXP:
+            instr_attrs.extend(get_fixp_instruction_attrs(instr))
+        instr_attrs.extend(get_vf_instruction_attrs(instr))
+        if instr["ConflictCount"]:
+            instr_attrs.extend(
+                [
+                    ("conflict_count", instr["ConflictCount"]),
+                    (
+                        "conflict_instructions",
+                        re.sub(
+                            r"\b[0-9]+\b",
+                            lambda match: str(decompose_instr_id(int(match.group()))[0]),
+                            instr["ConflictInstrs"],
+                        ),
+                    ),
+                ]
+            )
+        if instr["Id"] in self.sync_wait_times_map:
+            instr_attrs.append(("wait_time", self.sync_wait_times_map[instr["Id"]]))
+
+        instr_attrs.append(
+            ("stack", CallStackUtils.get_instruction_call_stack(self.call_stack_events_map, instr["CallStackId"]))
+        )
+        return instr_attrs
 
 
 class RegionTraceBuilder(IBaseTraceBuilder):

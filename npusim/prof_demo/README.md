@@ -66,7 +66,7 @@ VF report 文件名取各自输入 DB 的文件名 stem（与原模块一致）�
 
 当前两表合同没有 cache/dispatch/region/debug/warp 等事件的生产者，因此删除这些占位空表、JOIN 和空轨道。`cache` 仍返回原版的 `0/null`；缺失 clock/name histogram 导致的 SIMD VF 零值字段也保持不变，**不能解读为真实测得的零**。
 
-SIMT 叶指令 `SIMT_*` 在 RVEC 类型中的展示缺失是原逻辑的已知问题：本模块继续跳过它们，仅保留 `VF_SIMT` 调用等有效事件，不虚构 warp 分组。本次没有修复这项行为。
+SIMT 叶指令 `SIMT_*` 按 helper `ExtendParams.warp_id` 分组显示在独立的 WARP 轨道上，并保留 core/subcore 隔离。事件参数包含已记录的 `warp_id` 和 `sch_id`；没有 warp ID 的指令（例如块级屏障）保留在原 RVEC 轨道，不推测 warp。`VF_SIMT` 调用仍单独显示。
 
 对比允许删除 metadata-only 空轨道、重新编号 PID，并忽略旧 trace 的逐指令 IPC 字段。其余有效事件及指标应一致。零全局跨度拒绝生成，无法计算的 imbalance ratio 为 `null`，无 scalar 指令的比例为 `0`。
 
