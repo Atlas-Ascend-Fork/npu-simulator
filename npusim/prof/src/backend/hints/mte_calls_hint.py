@@ -24,14 +24,15 @@ class MTECallsHint(IHint):
         return "mte_calls_hint"
 
     def instruction_condition(self, instr: sqlite3.Row) -> bool:
-        params = instr["InstrParams"]
+        processed_bytes = instr["ProcessedBytes"]
+        rel_time = instr["RelTime"]
         return (
             instr["InstrName"].startswith("MOV")
-            and params is not None
-            and params.startswith("Src:")
-            and float(instr["RelTime"]) >= RELTIME_THRESHOLD
+            and processed_bytes is not None
+            and rel_time is not None
+            and float(rel_time) >= RELTIME_THRESHOLD
             and int(instr["ExecutionCount"]) >= 16
-            and int(instr["ProcessedBytes"]) <= 1024
+            and 0 < float(processed_bytes) <= 1024
         )
 
     def get_instruction_hint_text(self, instr: sqlite3.Row) -> str:
