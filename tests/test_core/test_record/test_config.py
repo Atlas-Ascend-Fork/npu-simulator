@@ -13,11 +13,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import math
 import unittest
 
 from npusim.core.record.config import (
     normalize_gen_report,
     normalize_sim_mode,
+    parse_duration,
+    resolve_timeout,
     preprocess_gen_report_argv,
     build_record_config_from_args,
 )
@@ -84,6 +87,37 @@ class GenReportCliTest(unittest.TestCase):
     def test_absent_gen_report(self):
         args = _parse(["record", "ops_test", "-s", "Ascend950"])
         self.assertEqual(normalize_gen_report(args.gen_report), "")
+
+
+class RecordTimeoutConfigTest(unittest.TestCase):
+    def test_rejects_nonfinite_numbers(self):
+        for number in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(number=number), self.assertRaisesRegex(ValueError, "timeout must be finite"):
+                parse_duration(number)
+
+    def test_rejects_integer_overflow_during_float_conversion(self):
+        for number in (-(10**400), 10**400):
+            with self.subTest(number=number):
+                with self.assertRaisesRegex(ValueError, "too large to represent as seconds") as raised:
+                    parse_duration(number)
+                self.assertIsInstance(raised.exception.__cause__, OverflowError)
+
+    def test_rejects_overflow_from_cli_and_environment(self):
+        value = "9" * 400
+        with self.assertRaises(ValueError):
+            resolve_timeout(value, {})
+        with self.assertRaises(ValueError):
+            resolve_timeout(None, {"NPUSIM_TIMEOUT": value})
+
+    def test_numeric_string_finite_boundary(self):
+        self.assertTrue(math.isfinite(parse_duration("9" * 308)))
+        with self.assertRaisesRegex(ValueError, "too large to represent as seconds"):
+            parse_duration("9" * 309)
+
+    def test_keeps_existing_timeout_resolution(self):
+        self.assertEqual(resolve_timeout("1.5s", {"NPUSIM_TIMEOUT": "90"}), 1.5)
+        self.assertEqual(resolve_timeout(None, {"NPUSIM_TIMEOUT": "30S"}), 30.0)
+        self.assertEqual(resolve_timeout("0", {"NPUSIM_TIMEOUT": "30"}), 0.0)
 
 
 class SimModeConfigTest(unittest.TestCase):

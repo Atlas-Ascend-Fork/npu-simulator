@@ -16,6 +16,7 @@
 
 """Configuration types and CLI argument normalization for cannsim record."""
 
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -60,7 +61,12 @@ def parse_duration(raw) -> float:
     if isinstance(raw, bool):
         raise ValueError(f"invalid timeout value: {raw!r}")
     if isinstance(raw, (int, float)):
-        value = float(raw)
+        try:
+            value = float(raw)
+        except OverflowError as exc:
+            raise ValueError("timeout is too large to represent as seconds") from exc
+        if not math.isfinite(value):
+            raise ValueError(f"timeout must be finite: {raw!r}")
         if value < 0:
             raise ValueError(f"negative timeout is not allowed: {raw!r}")
         return value
@@ -70,7 +76,10 @@ def parse_duration(raw) -> float:
             f"invalid timeout value {raw!r}: expected seconds (a plain number "
             f"or with an 's' suffix, e.g. 30 or 30s); 0 disables the limit"
         )
-    return float(match.group(1))
+    value = float(match.group(1))
+    if not math.isfinite(value):
+        raise ValueError("timeout is too large to represent as seconds")
+    return value
 
 
 def format_duration(seconds: float) -> str:
