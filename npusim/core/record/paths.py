@@ -105,7 +105,7 @@ def resolve_record_paths(output: Path, soc_version: str, launch) -> tuple:
             f"  Target: {target_dir}\n"
             f"  Hint: ensure write permission on parent directory.",
             context,
-        )
+        ) from e
 
     context["OUTPUT PATH"] = str(target_dir)
     cannsim_log = target_dir / "npusim.log"

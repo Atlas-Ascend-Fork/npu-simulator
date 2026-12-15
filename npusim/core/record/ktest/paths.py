@@ -92,7 +92,7 @@ def resolve_ktest_paths(output: Path, label: str = "case") -> tuple:
             f"  Target: {target_dir}\n"
             f"  Hint: ensure write permission on parent directory.",
             context,
-        )
+        ) from e
 
     context["OUTPUT PATH"] = str(target_dir)
     return (
