@@ -182,7 +182,7 @@ def _build_biprof_args(
     elif smart_pipes:
         args.append("--smart-pipes")
 
-    args.extend(["--core-id", core_id or "0", "-j 8"])
+    args.extend(["--core-id", (core_id or "").strip().lower() or "0", "-j 8"])
 
     if object_file:
         args.extend(["--object-file", str(object_file)])
@@ -197,7 +197,7 @@ def _parse_core_id(
     core_id: Optional[str],
     default: tuple = DEFAULT_CORE_ID,
 ) -> tuple:
-    """解析 core_id 字符串为 int tuple；BiProfRunner 路径在校验通过后透传原始字符串。
+    """解析 core_id 字符串为 int tuple；BiProfRunner 路径在规范化选择器后再传递。
 
     统一复用 :func:`npusim.core.public.soc_info.parse_core_id`，保证与 record
     子命令对 ``--core-id`` 的接受语义一致。report 场景下无 soc-version 上下文，

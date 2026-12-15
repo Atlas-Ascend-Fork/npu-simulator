@@ -28,6 +28,7 @@ from unittest.mock import patch
 
 from npusim.core.report.report_path import _build_biprof_args
 from npusim.prof.src.common.args import BiProfArgParser
+from npusim.prof.src.common.utils import parse_core_id_spec
 
 
 class BiProfArgParserContractTests(unittest.TestCase):
@@ -69,6 +70,13 @@ class BiProfArgParserContractTests(unittest.TestCase):
             self.assertTrue(parsed.vec_ipc)
             self.assertTrue(parsed.smart_pipes)
             self.assertTrue(parsed.vf_report_json)
+
+    def test_all_core_selector_is_normalized_before_profiler(self):
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            db = Path(tmp) / "0000_kernel.db"
+            parsed = self._parse(_build_biprof_args(out, input_db_path=db, core_id=" ALL "))
+            self.assertEqual(parse_core_id_spec(parsed.core_id, [2, 4]), [2, 4])
 
     def test_multi_chip_argv_strips_ipc_flags(self):
         with TemporaryDirectory() as tmp:
