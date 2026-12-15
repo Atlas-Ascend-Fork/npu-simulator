@@ -52,20 +52,23 @@ class ThroughputStats:
 
 
 def calculate_throughput_stats(rows: Iterable[TimedBytes]) -> ThroughputStats:
+    ordered_rows = sorted(rows, key=lambda r: (r.tick_start, r.tick_end))
     total_bytes = 0.0
     count = 0
     current_left = 0
     current_right = 0
     total_exec_time = 0
-    for row in rows:
+    for row in ordered_rows:
         total_bytes += row.processed_bytes
         count += 1
-        if row.tick_start >= current_right:
+        if count == 1:
+            current_left = row.tick_start
+            current_right = row.tick_end
+        elif row.tick_start >= current_right:
             total_exec_time += current_right - current_left
             current_left = row.tick_start
             current_right = row.tick_end
         else:
-            current_left = min(current_left, row.tick_start)
             current_right = max(current_right, row.tick_end)
     total_exec_time += current_right - current_left
     average = 0.0
@@ -102,7 +105,7 @@ class BandwidthAnalyzer:
               ON EP.ExecInstrId=EI.ExecInstrId
             WHERE EI.ExecInstrName IN ({placeholders})
               AND EP.src_mem=? AND EP.dst_mem=? AND EI.CoreTypeId=?
-            ORDER BY EI.ExecInstrTickEnd
+            ORDER BY EI.ExecInstrTickStart, EI.ExecInstrTickEnd
         """
         params = (*instr_names, src_space, dst_space, core_type_id)
         return calculate_throughput_stats(self._load_timed(query, params))
@@ -117,7 +120,7 @@ class BandwidthAnalyzer:
               ON EP.ExecInstrId=EI.ExecInstrId
             WHERE EI.ExecInstrName='FIX_L0C_TO_DST'
               AND EP.src_mem='L0C' AND EP.dst_mem=?
-            ORDER BY EI.ExecInstrTickEnd
+            ORDER BY EI.ExecInstrTickStart, EI.ExecInstrTickEnd
         """
         return calculate_throughput_stats(self._load_timed(query, (dst_space,)))
 
@@ -134,12 +137,14 @@ class BandwidthAnalyzer:
             WHERE EI.ExecInstrName='FIX_L0C_TO_DST'
               AND EP.src_mem='L0C' AND EP.dst_mem='UB'
               AND EP.dst_ub_mask IN (?, 3)
-            ORDER BY EI.ExecInstrTickEnd
+            ORDER BY EI.ExecInstrTickStart, EI.ExecInstrTickEnd
         """,
             (ub_mask,),
         )
         timed = []
         for row in rows:
+            if row["ProcessedBytes"] is None:
+                continue
             processed_bytes = float(row["ProcessedBytes"])
             if int(row["DstUBMask"]) == 3:
                 processed_bytes /= 2.0
