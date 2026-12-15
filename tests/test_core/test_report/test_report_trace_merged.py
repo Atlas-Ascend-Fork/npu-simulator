@@ -273,6 +273,19 @@ class MergeChipTests(unittest.TestCase):
             self.assertEqual(len(flows), 2)
             self.assertEqual(flows[0]["id"], flows[1]["id"])
 
+    def test_merge_ignores_directories_without_a_numeric_core_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _build_multi_chip_layout(root, chips=(0,), kernels=(0,), cores=(0,))
+            chip = root / "chip0_result"
+            kernel = chip / "results" / "kernel_0_reports"
+            (kernel / "core_backup").mkdir()
+            (kernel / "core_0_old").mkdir()
+            out = str(root / "out.json")
+            stats = merge_chip(str(chip), "kernel_0_reports", out)
+            self.assertEqual(stats["num_cores"], 1)
+            self.assertGreater(merge_all(str(root), out)["num_events"], 0)
+
     def test_output_top_level_fields(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
             root = Path(tmp)

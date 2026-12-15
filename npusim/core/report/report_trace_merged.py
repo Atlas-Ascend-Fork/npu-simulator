@@ -322,7 +322,9 @@ def _list_core_dirs(reports_root):
     if not os.path.isdir(reports_root):
         raise FileNotFoundError(f"reports directory not found: {reports_root}")
     core_names = [
-        d for d in os.listdir(reports_root) if d.startswith("core_") and os.path.isdir(os.path.join(reports_root, d))
+        d
+        for d in os.listdir(reports_root)
+        if re.fullmatch(r"core_[0-9]+", d) and os.path.isdir(os.path.join(reports_root, d))
     ]
     if not core_names:
         raise FileNotFoundError(f"no core_* directories under {reports_root}")
