@@ -108,7 +108,7 @@ class ArchDiagramAnalyzer(IAnalyzer):
                 cur_time_lb = min(cur_time_lb, instr["TickStart"])
                 cur_time_rb = max(cur_time_rb, instr["TickEnd"])
         total_exec_time += cur_time_rb - cur_time_lb
-        per_instr_tput = 0 if cnt == 0 else tput_sum / total_exec_time / cnt
+        per_instr_tput = 0 if cnt == 0 or total_exec_time <= 0 else tput_sum / total_exec_time / cnt
 
         return (tput_sum, cnt, per_instr_tput)
 
@@ -264,7 +264,9 @@ class ArchDiagramAnalyzer(IAnalyzer):
                 cur_time_lb = min(cur_time_lb, instr_tick_start)
                 cur_time_rb = max(cur_time_rb, instr_tick_end)
         total_exec_time += cur_time_rb - cur_time_lb
-        avg_processed_bytes = 0 if len(rows) == 0 else total_processed_bytes / total_exec_time / len(rows)
+        avg_processed_bytes = (
+            0 if len(rows) == 0 or total_exec_time <= 0 else total_processed_bytes / total_exec_time / len(rows)
+        )
         return (total_processed_bytes, len(rows), avg_processed_bytes)
 
     def get_simt_out_throughput(self, simt_instr_name: str, core_type_id: int):
