@@ -67,6 +67,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import List, Dict, Tuple, Optional, Any, Callable
 from pathlib import Path
+from npusim.core.report.detections import cross_core_race_detection as _cross_core_race
 from npusim.core.report.detections.instr_log_parser import (
     _SET_OPS,
     _WAIT_OPS,
@@ -81,7 +82,6 @@ from npusim.core.report.detections.vector_clock import (
     update_logic_time,
     update_vector_time,
     is_concurrent_partial,
-    has_happens_before_relation,
     signal_store,
     signal_acquire,
     barrier_sync,
@@ -1701,15 +1701,7 @@ def _core_label(core: int, sub: int, file: str = "") -> str:
     return f"core{core}.sub{sub}"
 
 
-def _ub_sub_label(sub: int) -> str:
-    """Subcore label for UB cross-subcore detection: 0→cube0, 1→vector0, 2→vector1."""
-    if sub == 0:
-        return "cube0"
-    if sub == 1:
-        return "vector0"
-    if sub == 2:
-        return "vector1"
-    return f"sub{sub}"
+_ub_sub_label = _cross_core_race.ub_sub_label
 
 
 def _ranges_str(lo_hi_pairs: List[Tuple[int, int]]) -> str:
@@ -2292,15 +2284,8 @@ def build_cross_core_vc(
     return vt_map
 
 
-def _cross_core_race_rule(earlier: GmEvent, later: GmEvent) -> Optional[str]:
-    """Decide the cross-core race rule from the earlier/later event types; READ×READ is no race and returns None."""
-    if earlier.kind == "WRITE" and later.kind == "WRITE":
-        return "GM_CROSS_CORE_WAW"
-    if earlier.kind == "WRITE" and later.kind == "READ":
-        return "GM_CROSS_CORE_RAW"
-    if earlier.kind == "READ" and later.kind == "WRITE":
-        return "GM_CROSS_CORE_WAR"
-    return None
+_cross_core_race_rule = _cross_core_race.cross_core_race_rule
+_record_cross_core_pair = _cross_core_race.record_cross_core_pair
 
 
 def _cross_core_violation(
@@ -2333,44 +2318,11 @@ def _cross_core_violation(
     )
 
 
-def _record_cross_core_pair(
-    events: List[GmEvent],
-    i: int,
-    j: int,
-    cur_ev: GmEvent,
-    cur_iv: Interval,
-    best_other: Dict[Tuple[int, str], int],
-    vt_map: Optional[Dict[Tuple[int, int], List[int]]],
-) -> None:
-    """Record overlap pair (i,j) in best_other when cross-core, non-mirror, has a rule, and unsynchronized."""
-    other_ev = events[j]
-    if other_ev.core == cur_ev.core:
-        return  # same core is handled by the pipeline rules
-    if other_ev.instr_id == cur_ev.instr_id and other_ev.tick == cur_ev.tick:
-        return  # same instr and same tick is a scheduling mirror, not a race
-    other_iv = Interval(other_ev.addr, other_ev.addr + other_ev.size)
-    if not cur_iv.overlap(other_iv):
-        return  # zero-length intervals and similar edge cases, consistent with Interval.overlap
-    # decide precedence by (tick, core, line_no); earlier = earlier event, later = later event
-    if (cur_ev.tick, cur_ev.core, cur_ev.line_no) < (other_ev.tick, other_ev.core, other_ev.line_no):
-        rep_idx, other_idx = i, j
-    elif (other_ev.tick, other_ev.core, other_ev.line_no) < (cur_ev.tick, cur_ev.core, cur_ev.line_no):
-        rep_idx, other_idx = j, i
-    else:
-        return  # identical sort keys (theoretically unreachable), no precedence
-    rule = _cross_core_race_rule(events[rep_idx], events[other_idx])
-    if rule is None:
-        return  # READ × READ is no data race
-    # cross-core vector clock happens-before check: synchronized (happens-before) → cleared, not reported
-    if vt_map is not None:
-        earlier, later = events[rep_idx], events[other_idx]
-        earlier_vt = vt_map.get((earlier.core, earlier.instr_id))
-        later_vt = vt_map.get((later.core, later.instr_id))
-        if has_happens_before_relation(earlier_vt, later_vt):
-            return  # happens-before holds (cross-core sync established)
-    key = (rep_idx, rule)
-    if key not in best_other or other_idx < best_other[key]:
-        best_other[key] = other_idx  # keep the earliest later in tick order for this (rep, rule)
+def _make_gm_cross_core_violation(earlier: GmEvent, later: GmEvent, rule: str) -> GmViolation:
+    """Build a GM cross-core violation from earlier/later events and rule."""
+    earlier_iv = Interval(earlier.addr, earlier.addr + earlier.size)
+    later_iv = Interval(later.addr, later.addr + later.size)
+    return _cross_core_violation(earlier, later, rule, earlier_iv, later_iv)
 
 
 def detect_gm_cross_core_races(
@@ -2384,50 +2336,11 @@ def detect_gm_cross_core_races(
     Cross-core sync (BAR / SET_CROSS_CORE / WAIT_FLAG_DEV) establishes happens-before → cleared, not reported;
     without sync signals block clocks advance independently, degrading to "assume no sync" (as before).
 
-    Complexity: address sort + active-window sweep for overlap pairs, O(n log n + k) average (k = overlap pairs).
+    Complexity: address sort + min-heap active-window sweep for overlap pairs, O(n log n + k) average.
     Each rep reports each race type once to avoid duplicates; output follows rep (tick, core, line_no) order."""
-    if not gm_events:
-        return []
-    if sync_events is None:
-        sync_events = []
-
-    # cross-core vector clock: (core, instr_id) → clock snapshot at event time (valid even with no sync signals)
-    vt_map = build_cross_core_vc(gm_events, sync_events)
-
-    # sorted by (tick, core, line_no); the index is that order — used to pick the "first match" and for output order
-    events = sorted(gm_events, key=lambda e: (e.tick, e.core, e.line_no))
-    n = len(events)
-
-    # address sweep order: by interval start ascending (ties by end)
-    addr_order = sorted(range(n), key=lambda i: (events[i].addr, events[i].addr + events[i].size, i))
-    # active window: indices of processed events whose interval has not ended (hi > current addr);
-    # their addr <= current addr and hi > current addr, so they must overlap the current event's address interval
-    active: List[int] = []
-    # best_other[(rep_idx, rule)] = index of the earliest matching later in tick order
-    best_other: Dict[Tuple[int, str], int] = {}
-
-    for i in addr_order:
-        cur_ev = events[i]
-        cur_iv = Interval(cur_ev.addr, cur_ev.addr + cur_ev.size)
-        # drop ended intervals: hi <= cur_ev.addr, so they cannot overlap any later (addr >= cur_ev.addr) event
-        active = [j for j in active if events[j].addr + events[j].size > cur_ev.addr]
-        for j in active:
-            _record_cross_core_pair(events, i, j, cur_ev, cur_iv, best_other, vt_map)
-        active.append(i)
-
-    # aggregated output: by rep tick order, and within a rep by later tick order (matching the original pairwise sweep)
-    hits: List[GmViolation] = []
-    by_rep: Dict[int, List[Tuple[str, int]]] = {}
-    for (rep_idx, rule), other_idx in best_other.items():
-        by_rep.setdefault(rep_idx, []).append((rule, other_idx))
-    for rep_idx in sorted(by_rep):
-        earlier = events[rep_idx]
-        earlier_iv = Interval(earlier.addr, earlier.addr + earlier.size)
-        for rule, j in sorted(by_rep[rep_idx], key=lambda t: t[1]):
-            later = events[j]
-            later_iv = Interval(later.addr, later.addr + later.size)
-            hits.append(_cross_core_violation(earlier, later, rule, earlier_iv, later_iv))
-    return hits
+    return _cross_core_race.run_gm_cross_core_detection(
+        gm_events, sync_events, build_cross_core_vc, _make_gm_cross_core_violation
+    )
 
 
 def fmt_gm_violations(gm_errors: List[GmViolation]) -> List[str]:
@@ -2570,6 +2483,32 @@ def collect_intra_block_sync_events(input_path: str) -> List[IntraBlockSyncEvent
     return events
 
 
+CUBE_FIXPIPE_UB_WRITE_NAMES = _cross_core_race.CUBE_FIXPIPE_UB_WRITE_NAMES
+_ub_cross_core_race_rule = _cross_core_race.ub_cross_core_race_rule
+_subcore_id_from_filename = _cross_core_race.subcore_id_from_filename
+_ub_subcore_id = _cross_core_race.ub_subcore_id
+_is_cube_fixpipe_ub_write = _cross_core_race.is_cube_fixpipe_ub_write
+_build_veccore_independent_ub_pairs = _cross_core_race.build_veccore_independent_ub_pairs
+_is_independent_ub_pair = _cross_core_race.is_independent_ub_pair
+_record_ub_cross_core_pair = _cross_core_race.record_ub_cross_core_pair
+
+
+def _build_ub_cross_core_vc_grouped(
+    ub_by_block: Dict[int, List[Tuple[int, int, int, RwEvent]]],
+    subs_by_block: Dict[int, set],
+    sync_events: List[IntraBlockSyncEvent],
+    only_synced_blocks: bool = False,
+) -> Dict[Tuple[int, int, int], List[int]]:
+    """Build UB cross-subcore vector clocks from events already grouped per block."""
+    return _cross_core_race.build_ub_cross_core_vc_grouped(
+        ub_by_block,
+        subs_by_block,
+        sync_events,
+        only_synced_blocks=only_synced_blocks,
+        sync_event_cls=IntraBlockSyncEvent,
+    )
+
+
 def build_ub_cross_core_vc(
     ub_events: List[RwEvent], sync_events: List[IntraBlockSyncEvent]
 ) -> Dict[Tuple[int, int, int], List[int]]:
@@ -2585,146 +2524,41 @@ def build_ub_cross_core_vc(
 
     Note: RwEvent.sub is the index after the subtype (cubecore0→0, veccore0→0) and cannot distinguish cubecore/veccore.
     Here _ub_subcore_id infers a unique subcore ID from the filename (0=cubecore, 1=veccore0, 2=veccore1)."""
-    vt_map: Dict[Tuple[int, int, int], List[int]] = {}
-
-    by_block: Dict[int, List[Any]] = {}
-    for ev in ub_events:
-        by_block.setdefault(ev.core, []).append(ev)
-    for ev in sync_events:
-        by_block.setdefault(ev.core, []).append(ev)
-
-    for block_id, items in by_block.items():
-        subs = sorted({_ub_subcore_id(ev) if isinstance(ev, RwEvent) else ev.sub for ev in items})
-        if len(subs) < 2:
-            continue
-        idx = {s: i for i, s in enumerate(subs)}
-        n = len(subs)
-        vc: Dict[int, List[int]] = {s: [0] * n for s in subs}
-        signal: Dict[int, Dict[int, List[int]]] = {}
-
-        timeline: List[Tuple[int, str, Any]] = []
-        for ev in ub_events:
-            if ev.core == block_id:
-                timeline.append((ev.tick, "UB", ev))
-        for ev in sync_events:
-            if ev.core == block_id:
-                timeline.append((ev.tick, "SYNC", ev))
-        timeline.sort(key=lambda t: (t[0], 0 if t[1] == "UB" else 1))
-
-        for _tick, tag, ev in timeline:
-            if tag == "UB":
-                s = _ub_subcore_id(ev)
-                if s not in vc:
-                    continue
-                update_logic_time(vc[s], idx[s])
-                vt_map[(ev.core, s, ev.instr_id)] = list(vc[s])
-            elif isinstance(ev, IntraBlockSyncEvent):
-                s = ev.sub
-                if s not in vc:
-                    continue
-                if ev.kind.startswith("SET"):
-                    signal_store(signal, ev.flag_id, s, vc[s])
-                else:  # WAIT
-                    signal_acquire(signal, ev.flag_id, vc[s])
-                    update_logic_time(vc[s], idx[s])
-    return vt_map
+    return _cross_core_race.build_ub_cross_core_vc_events(ub_events, sync_events, sync_event_cls=IntraBlockSyncEvent)
 
 
-def _ub_cross_core_race_rule(earlier: RwEvent, later: RwEvent) -> Optional[str]:
-    if earlier.kind == "WRITE" and later.kind == "WRITE":
-        return "UB_CROSS_CORE_WAW"
-    if earlier.kind == "WRITE" and later.kind == "READ":
-        return "UB_CROSS_CORE_RAW"
-    if earlier.kind == "READ" and later.kind == "WRITE":
-        return "UB_CROSS_CORE_WAR"
-    return None
-
-
-def _ub_subcore_id(ev: RwEvent) -> int:
-    """Infer a unique subcore ID (cubecore→0, veccore0→1, veccore1→2).
-    RwEvent.sub is only the index after the subtype (cubecore0→0, veccore0→0) and cannot distinguish cubecore/veccore.
-    DB events carry CoreTypeId (1=cube, 2=vector0, 3=vector1), which maps directly;
-    other events fall back to the subtype encoded in the source file name.
-    The result is cached on the event object (immutable per event)."""
-    cached = getattr(ev, "_ub_subcore_id", None)
-    if cached is not None:
-        return cached
-    fname = os.path.basename(ev.file)
-    if "cubecore" in fname:
-        result = 0
-    elif "veccore1" in fname or "vec_core1" in fname:
-        result = 2
-    elif "veccore" in fname or "vec_core" in fname:
-        result = 1
-    elif ev.core_type_id == 1:  # _CORE_TYPE_CUBE
-        result = 0
-    elif ev.core_type_id == 3:  # _CORE_TYPE_VECTOR1
-        result = 2
-    elif ev.core_type_id == 2:  # _CORE_TYPE_VECTOR0
-        result = 1
-    else:
-        result = ev.sub
-    try:
-        ev._ub_subcore_id = result  # RwEvent is a dataclass, so extra attributes are allowed
-    except Exception:
-        pass
-    return result
-
-
-# Cube fixpipe → UB write instruction set
-# FIX_L0C_TO_DST is issued by cubecore's fixp queue and writes UB; the simulator records this one fixpipe
-# write into both veccore0 and veccore1 of the same core (same instr_id, tick, PC, addr).
-# This mirrors one physical write, not two independent writes. Grouping by subcore makes the detector treat it
-# as coming from two subcores, producing false WAW/RAW/WAR against veccore's own UB accesses, so it must be skipped.
-CUBE_FIXPIPE_UB_WRITE_NAMES = frozenset(
-    {
-        "FIX_L0C_TO_DST",
-    }
-)
-
-
-def _is_cube_fixpipe_ub_write(ev: RwEvent) -> bool:
-    """Decide whether a UB write event is a cubecore fixpipe write (e.g. FIX_L0C_TO_DST).
-
-    The simulator records the same cubecore fixpipe write event into both veccores
-    (same instr_id and tick). Grouping by subcore would treat it
-    as a veccore write and produce false cross-subcore races against veccore's own UB accesses, so it is skipped."""
-    return ev.kind == "WRITE" and ev.instr_name in CUBE_FIXPIPE_UB_WRITE_NAMES
-
-
-def _build_veccore_independent_ub_pairs(ub_events: List[RwEvent]) -> Dict[Tuple[int, int, int], bool]:
-    """Identify the pair of veccore subcores within one core (each with its own UB and write port).
-
-    In Ascend mix-mode, veccore0 and veccore1 within a core each own an independent UB memory
-    and write port; both use the same local addresses for their own UB, so no cross-core race physically exists.
-    Grouping veccore0/veccore1 into different subcores by filename reports "same addresses in two independent UBs"
-    as false cross-subcore WAW/RAW/WAR. This function identifies the (veccore0, veccore1) pair within a core
-    so the detector can skip all cross-subcore UB races between them.
-
-    Returns dict: (core, sub1, sub2) → True means (sub1, sub2) are both veccore subcores of the same core
-    (independent UBs), and cross-subcore UB races between them must be skipped."""
-    by_core_sub: Dict[Tuple[int, int], set] = {}
-    for ev in ub_events:
-        key = (ev.core, _ub_subcore_id(ev))
-        s = by_core_sub.setdefault(key, set())
-        s.add((ev.instr_name, ev.pc))
-
-    pairs: Dict[Tuple[int, int, int], bool] = {}
-    cores = sorted({c for c, _ in by_core_sub})
-    for c in cores:
-        # _ub_subcore_id: 1=veccore0, 2=veccore1 (0=cubecore, which does not write UB directly)
-        vec_subs = sorted({s for cc, s in by_core_sub if cc == c and s in (1, 2)})
-        for i in range(len(vec_subs)):
-            for j in range(i + 1, len(vec_subs)):
-                si, sj = vec_subs[i], vec_subs[j]
-                pairs[(c, si, sj)] = True
-                pairs[(c, sj, si)] = True
-    return pairs
-
-
-def _is_independent_ub_pair(core: int, sub_a: int, sub_b: int, pairs: Dict[Tuple[int, int, int], bool]) -> bool:
-    """Check whether (core, sub_a, sub_b) are two veccore subcores of the same core (independent UBs)."""
-    return pairs.get((core, sub_a, sub_b), False)
+def _ub_cross_core_violation(
+    block_id: int, earlier: RwEvent, earlier_sub: int, later: RwEvent, later_sub: int, rule: str
+) -> GmViolation:
+    """Build a UB cross-subcore race violation."""
+    inter_lo = max(earlier.addr, later.addr)
+    inter_hi = min(earlier.addr + earlier.size, later.addr + later.size)
+    earlier_label = _ub_sub_label(earlier_sub)
+    later_label = _ub_sub_label(later_sub)
+    return GmViolation(
+        rule=rule,
+        core=block_id,
+        cores=f"{earlier_label},{later_label}",
+        op=later.kind,
+        addr=inter_lo,
+        size=inter_hi - inter_lo,
+        instr_id=earlier.instr_id,
+        instr_ids=f"{earlier.instr_id},{later.instr_id}",
+        port=f"{earlier_label}/{earlier.instr_name}",
+        tick=earlier.tick,
+        severity="error",
+        detail=(
+            f"core{block_id} {earlier_label} {earlier.kind} "
+            f"instr_id={earlier.instr_id} "
+            f"range=[0x{earlier.addr:x},0x{earlier.addr + earlier.size:x}) tick={earlier.tick} "
+            f"overlaps {later_label} {later.kind} instr_id={later.instr_id} "
+            f"range=[0x{later.addr:x},0x{later.addr + later.size:x}) tick={later.tick}, "
+            f"no SET_INTRA_BLOCK/WAIT_INTRA_BLOCK sync"
+        ),
+        file=earlier.file,
+        line_no=earlier.line_no,
+        raw=earlier.raw,
+    )
 
 
 def detect_ub_cross_core_races(
@@ -2739,106 +2573,9 @@ def detect_ub_cross_core_races(
       - READ × WRITE  → UB_CROSS_CORE_WAR (rule 24)
     Intra-block sync present → cleared, not reported; absent → reported (severity=error).
 
-    Complexity: address sort + active-window scan, O(n log n + k)."""
-    ub_events = [e for e in rw_events if e.buf_kind == "ub" and not _is_cube_fixpipe_ub_write(e)]
-    if not ub_events:
-        return []
-    if sync_events is None:
-        sync_events = []
-
-    vt_map = build_ub_cross_core_vc(ub_events, sync_events)
-
-    # precompute same-core (veccore0, veccore1) pairs — each owns an independent UB memory and write port,
-    # and same local addresses hit each one's own UB, so no cross-core race exists physically. Grouping by filename
-    # would report "same-address accesses to two independent UBs" as cross-subcore WAW/RAW/WAR, so skip them entirely.
-    independent_ub_pairs = _build_veccore_independent_ub_pairs(ub_events)
-
-    events = sorted(ub_events, key=lambda e: (e.core, e.tick, _ub_subcore_id(e), e.line_no))
-
-    by_block: Dict[int, List[int]] = {}
-    for i, ev in enumerate(events):
-        by_block.setdefault(ev.core, []).append(i)
-
-    hits: List[GmViolation] = []
-    for block_id, indices in by_block.items():
-        block_events = [events[i] for i in indices]
-        if len({_ub_subcore_id(e) for e in block_events}) < 2:
-            continue
-
-        addr_order = sorted(
-            range(len(block_events)),
-            key=lambda i: (block_events[i].addr, block_events[i].addr + block_events[i].size, i),
-        )
-        active: List[int] = []
-        reported: Dict[Tuple[int, int, str], bool] = {}
-
-        for i in addr_order:
-            cur_ev = block_events[i]
-            cur_sub = _ub_subcore_id(cur_ev)
-            cur_iv = Interval(cur_ev.addr, cur_ev.addr + cur_ev.size)
-            active = [j for j in active if block_events[j].addr + block_events[j].size > cur_ev.addr]
-            for j in active:
-                other_ev = block_events[j]
-                other_sub = _ub_subcore_id(other_ev)
-                if other_sub == cur_sub:
-                    continue
-                # same instr_id + same tick is a mirror write of one instruction (broadcasts such as SET_INTRA_BLOCKI
-                # trigger UB writes on all subcores; or a cube fixpipe write recorded by the simulator into both
-                # veccores), so it is not a cross-subcore data race
-                if other_ev.instr_id == cur_ev.instr_id and other_ev.tick == cur_ev.tick:
-                    continue
-                # same-core veccore0/veccore1 have independent UBs and same local addresses hit each one's own UB,
-                # so no cross-core race physically exists; skip
-                if _is_independent_ub_pair(block_id, cur_sub, other_sub, independent_ub_pairs):
-                    continue
-                other_iv = Interval(other_ev.addr, other_ev.addr + other_ev.size)
-                if not cur_iv.overlap(other_iv):
-                    continue
-                if (cur_ev.tick, cur_sub, cur_ev.line_no) < (other_ev.tick, other_sub, other_ev.line_no):
-                    earlier, later = cur_ev, other_ev
-                    earlier_sub, later_sub = cur_sub, other_sub
-                else:
-                    earlier, later = other_ev, cur_ev
-                    earlier_sub, later_sub = other_sub, cur_sub
-                rule = _ub_cross_core_race_rule(earlier, later)
-                if rule is None:
-                    continue
-                earlier_vt = vt_map.get((earlier.core, earlier_sub, earlier.instr_id))
-                later_vt = vt_map.get((later.core, later_sub, later.instr_id))
-                if has_happens_before_relation(earlier_vt, later_vt):
-                    continue
-                rep_key = (i, rule)
-                if rep_key in reported:
-                    continue
-                reported[rep_key] = True
-                inter_lo = max(earlier.addr, later.addr)
-                inter_hi = min(earlier.addr + earlier.size, later.addr + later.size)
-                hits.append(
-                    GmViolation(
-                        rule=rule,
-                        core=block_id,
-                        cores=f"{_ub_sub_label(earlier_sub)},{_ub_sub_label(later_sub)}",
-                        op=later.kind,
-                        addr=inter_lo,
-                        size=inter_hi - inter_lo,
-                        instr_id=earlier.instr_id,
-                        instr_ids=f"{earlier.instr_id},{later.instr_id}",
-                        port=f"{_ub_sub_label(earlier_sub)}/{earlier.instr_name}",
-                        tick=earlier.tick,
-                        severity="error",
-                        detail=(
-                            f"core{block_id} {_ub_sub_label(earlier_sub)} {earlier.kind} "
-                            f"instr_id={earlier.instr_id} "
-                            f"range=[0x{earlier.addr:x},0x{earlier.addr + earlier.size:x}) tick={earlier.tick} "
-                            f"overlaps {_ub_sub_label(later_sub)} {later.kind} instr_id={later.instr_id} "
-                            f"range=[0x{later.addr:x},0x{later.addr + later.size:x}) tick={later.tick}, "
-                            f"no SET_INTRA_BLOCK/WAIT_INTRA_BLOCK sync"
-                        ),
-                        file=earlier.file,
-                        line_no=earlier.line_no,
-                        raw=earlier.raw,
-                    )
-                )
-            active.append(i)
-
-    return hits
+    Complexity: per-block address sort + per-subcore min-heap active-window scan, O(n log n + k).
+    Each earlier access reports at most one earliest-tick conflict per (conflicting subcore, rule),
+    matching detect_gm_cross_core_races deduplication and deterministic tick ordering."""
+    return _cross_core_race.run_ub_cross_core_detection(
+        rw_events, sync_events, IntraBlockSyncEvent, _ub_cross_core_violation
+    )
