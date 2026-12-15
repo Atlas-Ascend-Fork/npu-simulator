@@ -103,18 +103,20 @@ class StageReporter:
                 acc_time += entry.elapsed
                 assert cls.min_time is not None
 
+                percentage: float = entry.elapsed / total_time * 100 if total_time > 0 else 0.0
                 formatted = time_fmt.format(
                     entry.name[:80],
                     f"{(entry.start_time - cls.min_time).total_seconds():.2f}",
                     entry.elapsed,
-                    entry.elapsed / total_time * 100,
+                    percentage,
                 )
                 fp.write(formatted)
 
             other_time: float = total_time - acc_time
             if other_time > 0:
                 fp.write(("-" * 120) + "\n")
-                fp.write(time_fmt.format("Other", " ", other_time, other_time / total_time * 100))
+                other_percentage: float = other_time / total_time * 100 if total_time > 0 else 0.0
+                fp.write(time_fmt.format("Other", " ", other_time, other_percentage))
 
             fp.write(("=" * 120) + "\n")
             fp.write(time_fmt.format("Total execution time", "", total_time, 100))
