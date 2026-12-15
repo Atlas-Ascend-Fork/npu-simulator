@@ -19,36 +19,15 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from contextlib import redirect_stderr
+from contextlib import closing, redirect_stderr
 from unittest.mock import patch
+
+from tests.test_core.test_report.report_fixtures import BiProfSuccessChain as _BiProfSuccessChain
+from tests.test_core.test_report.report_fixtures import write_helper_db as _write_helper_db
 
 report_mod = importlib.import_module("npusim.core.report.report")
 version_mod = importlib.import_module("npusim.version")
 strategy_impl_mod = importlib.import_module("npusim.core.report.report_strategy_impl")
-
-
-def _write_helper_db(export_dir: Path) -> Path:
-    record_dir = export_dir / "record"
-    record_dir.mkdir(parents=True, exist_ok=True)
-    db_path = record_dir / "0000_kernel.db"
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("""
-            CREATE TABLE KernelInfo(
-                KernelInfoAttr VARCHAR(60) NOT NULL,
-                KernelInfoVal VARCHAR(60) NOT NULL
-            )
-        """)
-        conn.execute(
-            "INSERT INTO KernelInfo VALUES ('helper_version', ?)",
-            (version_mod.VERSION,),
-        )
-        conn.execute("INSERT INTO KernelInfo VALUES ('contract_version', '7')")
-    return db_path
-
-
-class _BiProfSuccessChain:
-    def execute(self, biprof_args, export_abs, output_abs, core_ids):
-        return ("BiProfRunner module", True)
 
 
 class _CaptureArgsChain:
@@ -91,8 +70,9 @@ class ReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             db = _write_helper_db(root)
-            with sqlite3.connect(db) as con:
-                con.executemany("INSERT INTO KernelInfo VALUES ('name', ?)", [("alpha",), ("beta",)])
+            with closing(sqlite3.connect(db)) as con:
+                with con:
+                    con.executemany("INSERT INTO KernelInfo VALUES ('name', ?)", [("alpha",), ("beta",)])
             (root / "record" / "aicore_objects").mkdir()
             with patch.object(report_mod, "_collect_source_pcs", return_value={}):
                 mapper = report_mod._build_detection_mapper(root, root, None)
@@ -154,8 +134,9 @@ class ReportTests(unittest.TestCase):
             output_dir = root / "report"
             export_dir.mkdir()
             db_path = _write_helper_db(export_dir)
-            with sqlite3.connect(db_path) as conn:
-                conn.execute("UPDATE KernelInfo SET KernelInfoVal='5' WHERE KernelInfoAttr='contract_version'")
+            with closing(sqlite3.connect(db_path)) as conn:
+                with conn:
+                    conn.execute("UPDATE KernelInfo SET KernelInfoVal='5' WHERE KernelInfoAttr='contract_version'")
 
             with patch.object(report_mod, "_REPORT_CHAIN", _BiProfSuccessChain()):
                 ok = report_mod.generate_report(export=str(export_dir), output=str(output_dir), core_id="0")
@@ -320,19 +301,20 @@ def _write_chip_helper_db(db_path, chip_id=0):
 
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(db_path) as conn:
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS KernelInfo("
-            "KernelInfoAttr VARCHAR(60) NOT NULL, "
-            "KernelInfoVal VARCHAR(60) NOT NULL)"
-        )
-        conn.execute(
-            "INSERT INTO KernelInfo VALUES ('helper_version', ?)",
-            (version_mod.VERSION,),
-        )
-        conn.execute("INSERT INTO KernelInfo VALUES ('contract_version', '7')")
-        conn.execute("INSERT INTO KernelInfo VALUES ('chip_id', ?)", (str(chip_id),))
-        conn.execute("INSERT INTO KernelInfo VALUES ('cores_per_chip', '32')")
+    with closing(sqlite3.connect(db_path)) as conn:
+        with conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS KernelInfo("
+                "KernelInfoAttr VARCHAR(60) NOT NULL, "
+                "KernelInfoVal VARCHAR(60) NOT NULL)"
+            )
+            conn.execute(
+                "INSERT INTO KernelInfo VALUES ('helper_version', ?)",
+                (version_mod.VERSION,),
+            )
+            conn.execute("INSERT INTO KernelInfo VALUES ('contract_version', '7')")
+            conn.execute("INSERT INTO KernelInfo VALUES ('chip_id', ?)", (str(chip_id),))
+            conn.execute("INSERT INTO KernelInfo VALUES ('cores_per_chip', '32')")
 
 
 class MultiChipReportDbTests(unittest.TestCase):

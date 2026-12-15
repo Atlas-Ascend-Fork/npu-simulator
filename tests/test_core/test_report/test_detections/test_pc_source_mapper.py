@@ -26,6 +26,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from unittest.mock import patch
@@ -245,24 +246,25 @@ class PcSourceMapperDegradeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
             root = Path(tmp)
             db_path = root / "chip0.db"
-            with sqlite3.connect(db_path) as conn:
-                conn.execute(
-                    "CREATE TABLE ExecutedInstructions ("
-                    "ExecInstrId INTEGER PRIMARY KEY, "
-                    "ExecInstrCoreId INTEGER, "
-                    "CoreTypeId INTEGER, "
-                    "SourceInstrAddr INTEGER)"
-                )
-                conn.executemany(
-                    "INSERT INTO ExecutedInstructions VALUES (?, ?, ?, ?)",
-                    [
-                        (1, 0, 2, 0x9000D0D16C),
-                        (2, 0, 2, 0x9000D0D16C),
-                        (3, 0, 3, 0x9000D0D184),
-                        (4, 0, 1, 0x9000D0D1A0),
-                        (5, 0, 2, 0),
-                    ],
-                )
+            with closing(sqlite3.connect(db_path)) as conn:
+                with conn:
+                    conn.execute(
+                        "CREATE TABLE ExecutedInstructions ("
+                        "ExecInstrId INTEGER PRIMARY KEY, "
+                        "ExecInstrCoreId INTEGER, "
+                        "CoreTypeId INTEGER, "
+                        "SourceInstrAddr INTEGER)"
+                    )
+                    conn.executemany(
+                        "INSERT INTO ExecutedInstructions VALUES (?, ?, ?, ?)",
+                        [
+                            (1, 0, 2, 0x9000D0D16C),
+                            (2, 0, 2, 0x9000D0D16C),
+                            (3, 0, 3, 0x9000D0D184),
+                            (4, 0, 1, 0x9000D0D1A0),
+                            (5, 0, 2, 0),
+                        ],
+                    )
 
             pcs = collect_device_pcs_from_record_db(root)
             self.assertEqual(

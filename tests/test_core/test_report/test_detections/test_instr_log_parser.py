@@ -19,6 +19,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from npusim.core.report.detections.instr_log_parser import (
@@ -41,35 +42,36 @@ def _write_db(dirpath, rows, with_size=True):
     """
     path = Path(dirpath) / "record.db"
     size_col = ", Size INTEGER" if with_size else ""
-    with sqlite3.connect(path) as con:
-        con.executescript(f"""
-            CREATE TABLE ExecutedInstructions(
-                ExecInstrId INTEGER PRIMARY KEY,
-                ExecInstrCoreId INTEGER,
-                CoreTypeId INTEGER,
-                ExecInstrName TEXT,
-                ExecInstrTickStart INTEGER,
-                InstrTypeId INTEGER,
-                SourceInstrAddr INTEGER,
-                ExtendParams TEXT);
-            CREATE TABLE KernelInfo(
-                KernelInfoAttr VARCHAR(60) NOT NULL,
-                KernelInfoVal VARCHAR(60) NOT NULL);
-            CREATE TABLE MemoryRWAccesses(
-                AccessedAddress INTEGER NOT NULL,
-                AccessMode VARCHAR(1) NOT NULL,
-                AccessTime INTEGER NOT NULL,
-                MemoryType INTEGER NOT NULL,
-                ExecInstrId INTEGER,
-                CoreId INTEGER NOT NULL{size_col});
-        """)
-        con.executemany(
-            "INSERT INTO ExecutedInstructions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            [
-                (iid, core, ctype, op, tick, itype, pc, json.dumps(params) if params is not None else None)
-                for iid, core, ctype, op, tick, itype, pc, params in rows
-            ],
-        )
+    with closing(sqlite3.connect(path)) as con:
+        with con:
+            con.executescript(f"""
+                CREATE TABLE ExecutedInstructions(
+                    ExecInstrId INTEGER PRIMARY KEY,
+                    ExecInstrCoreId INTEGER,
+                    CoreTypeId INTEGER,
+                    ExecInstrName TEXT,
+                    ExecInstrTickStart INTEGER,
+                    InstrTypeId INTEGER,
+                    SourceInstrAddr INTEGER,
+                    ExtendParams TEXT);
+                CREATE TABLE KernelInfo(
+                    KernelInfoAttr VARCHAR(60) NOT NULL,
+                    KernelInfoVal VARCHAR(60) NOT NULL);
+                CREATE TABLE MemoryRWAccesses(
+                    AccessedAddress INTEGER NOT NULL,
+                    AccessMode VARCHAR(1) NOT NULL,
+                    AccessTime INTEGER NOT NULL,
+                    MemoryType INTEGER NOT NULL,
+                    ExecInstrId INTEGER,
+                    CoreId INTEGER NOT NULL{size_col});
+            """)
+            con.executemany(
+                "INSERT INTO ExecutedInstructions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (iid, core, ctype, op, tick, itype, pc, json.dumps(params) if params is not None else None)
+                    for iid, core, ctype, op, tick, itype, pc, params in rows
+                ],
+            )
     return path
 
 
@@ -183,28 +185,30 @@ class CollectRecordInstructionsTests(unittest.TestCase):
     def test_invalid_extend_params_row_is_skipped(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.db"
-            with sqlite3.connect(path) as con:
-                con.executescript(
-                    "CREATE TABLE ExecutedInstructions("
-                    "ExecInstrId INTEGER PRIMARY KEY, ExecInstrCoreId INTEGER, CoreTypeId INTEGER, "
-                    "ExecInstrName TEXT, ExecInstrTickStart INTEGER, InstrTypeId INTEGER, "
-                    "SourceInstrAddr INTEGER, ExtendParams TEXT);"
-                )
-                con.executemany(
-                    "INSERT INTO ExecutedInstructions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    [
-                        (1, 0, 2, "SET_FLAG", 100, 0, 0x10, "not-json"),
-                        (2, 0, 2, "SET_FLAG", 110, 0, 0x14, json.dumps({"flag_id": 0})),
-                    ],
-                )
+            with closing(sqlite3.connect(path)) as con:
+                with con:
+                    con.executescript(
+                        "CREATE TABLE ExecutedInstructions("
+                        "ExecInstrId INTEGER PRIMARY KEY, ExecInstrCoreId INTEGER, CoreTypeId INTEGER, "
+                        "ExecInstrName TEXT, ExecInstrTickStart INTEGER, InstrTypeId INTEGER, "
+                        "SourceInstrAddr INTEGER, ExtendParams TEXT);"
+                    )
+                    con.executemany(
+                        "INSERT INTO ExecutedInstructions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        [
+                            (1, 0, 2, "SET_FLAG", 100, 0, 0x10, "not-json"),
+                            (2, 0, 2, "SET_FLAG", 110, 0, 0x14, json.dumps({"flag_id": 0})),
+                        ],
+                    )
             recs = collect_record_instructions(tmp)
             self.assertEqual([r.instr_id for r in recs], [2])
 
     def test_start_pc_is_added_to_source_addr(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = _write_db(tmp, [(1, 0, 2, "NOP_PIPE", 100, 0, 0x10, {})])
-            with sqlite3.connect(path) as con:
-                con.execute("INSERT INTO KernelInfo VALUES ('start_pc', '4096')")
+            with closing(sqlite3.connect(path)) as con:
+                with con:
+                    con.execute("INSERT INTO KernelInfo VALUES ('start_pc', '4096')")
             recs = collect_record_instructions(tmp)
             self.assertEqual(recs[0].pc, 0x10 + 4096)
 

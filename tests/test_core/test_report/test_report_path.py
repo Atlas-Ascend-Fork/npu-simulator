@@ -14,51 +14,16 @@
 # limitations under the License.
 
 import importlib
-import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from npusim.core.report.report_path import _find_chip_db_dirs, _reorganize_reports_by_core
+from tests.test_core.test_report.report_fixtures import BiProfSuccessChain as _BiProfSuccessChain
+from tests.test_core.test_report.report_fixtures import write_helper_db as _write_helper_db
 
 report_mod = importlib.import_module("npusim.core.report.report")
-version_mod = importlib.import_module("npusim.version")
-
-
-def _write_helper_db(export_dir: Path) -> Path:
-    record_dir = export_dir / "record"
-    record_dir.mkdir(parents=True, exist_ok=True)
-    db_path = record_dir / "0000_kernel.db"
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("""
-            CREATE TABLE KernelInfo(
-                KernelInfoAttr VARCHAR(60) NOT NULL,
-                KernelInfoVal VARCHAR(60) NOT NULL
-            )
-        """)
-        conn.execute(
-            "INSERT INTO KernelInfo VALUES ('helper_version', ?)",
-            (version_mod.VERSION,),
-        )
-        conn.execute("INSERT INTO KernelInfo VALUES ('contract_version', '7')")
-    return db_path
-
-
-class _BiProfSuccessChain:
-    def execute(self, biprof_args, export_abs, output_abs, core_ids):
-        return ("BiProfRunner module", True)
-
-
-class _CaptureArgsChain:
-    def __init__(self):
-        self.biprof_args = None
-        self.calls = []
-
-    def execute(self, biprof_args, export_abs, output_abs, core_ids):
-        self.biprof_args = list(biprof_args)
-        self.calls.append(list(biprof_args))
-        return ("BiProfRunner module", False)
 
 
 class ReportPathTests(unittest.TestCase):

@@ -21,7 +21,7 @@ import sqlite3
 import struct
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -40,19 +40,20 @@ def _write_contract_db(
     kernel_name: str = "kernel",
     launch_id: str = "0",
 ) -> Path:
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("""
-            CREATE TABLE KernelInfo(
-                KernelInfoAttr VARCHAR(60) NOT NULL,
-                KernelInfoVal VARCHAR(60) NOT NULL
-            )
-        """)
-        conn.execute("INSERT INTO KernelInfo VALUES ('helper_version', ?)", (version_mod.VERSION,))
-        conn.execute("INSERT INTO KernelInfo VALUES ('contract_version', '7')")
-        conn.execute("INSERT INTO KernelInfo VALUES ('name', ?)", (kernel_name,))
-        conn.execute("INSERT INTO KernelInfo VALUES ('launch_id', ?)", (launch_id,))
-        conn.execute("CREATE TABLE Counter(Metric TEXT, Value INTEGER)")
-        conn.execute("INSERT INTO Counter VALUES ('cycles', 42)")
+    with closing(sqlite3.connect(db_path)) as conn:
+        with conn:
+            conn.execute("""
+                CREATE TABLE KernelInfo(
+                    KernelInfoAttr VARCHAR(60) NOT NULL,
+                    KernelInfoVal VARCHAR(60) NOT NULL
+                )
+            """)
+            conn.execute("INSERT INTO KernelInfo VALUES ('helper_version', ?)", (version_mod.VERSION,))
+            conn.execute("INSERT INTO KernelInfo VALUES ('contract_version', '7')")
+            conn.execute("INSERT INTO KernelInfo VALUES ('name', ?)", (kernel_name,))
+            conn.execute("INSERT INTO KernelInfo VALUES ('launch_id', ?)", (launch_id,))
+            conn.execute("CREATE TABLE Counter(Metric TEXT, Value INTEGER)")
+            conn.execute("INSERT INTO Counter VALUES ('cycles', 42)")
     return db_path
 
 
@@ -105,9 +106,10 @@ def test_kernel_info_mapping_preserves_database_path(tmp_path, monkeypatch, dirn
 @pytest.mark.parametrize("name", ["no-info.db", "no-info#42.db", "no-info?42.db"])
 def test_missing_kernel_info_packs_csv_without_creating_other_databases(tmp_path, name):
     db_path = tmp_path / name
-    with sqlite3.connect(db_path) as connection:
-        connection.execute("CREATE TABLE Counter(Metric TEXT, Value INTEGER)")
-        connection.execute("INSERT INTO Counter VALUES ('cycles', 42)")
+    with closing(sqlite3.connect(db_path)) as connection:
+        with connection:
+            connection.execute("CREATE TABLE Counter(Metric TEXT, Value INTEGER)")
+            connection.execute("INSERT INTO Counter VALUES ('cycles', 42)")
     original = db_path.read_bytes()
     output_dir = tmp_path / "report"
 

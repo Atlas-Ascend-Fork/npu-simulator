@@ -24,6 +24,7 @@ import sqlite3
 import tempfile
 import unittest
 from collections import namedtuple
+from contextlib import closing
 from pathlib import Path
 
 from npusim.core.report.detections.sync_instruction_detection import (
@@ -45,36 +46,37 @@ RecordRow = namedtuple("RecordRow", "instr_id core_id core_type_id op tick is_sy
 def _write_record_db(dirpath, rows, filename="record.db"):
     """Create a helper record DB containing executed instructions."""
     path = Path(dirpath) / filename
-    with sqlite3.connect(path) as con:
-        con.executescript(
-            """
-            CREATE TABLE ExecutedInstructions(
-                ExecInstrId INTEGER PRIMARY KEY,
-                ExecInstrCoreId INTEGER,
-                CoreTypeId INTEGER,
-                ExecInstrName TEXT,
-                ExecInstrTickStart INTEGER,
-                InstrTypeId INTEGER,
-                SourceInstrAddr INTEGER,
-                ExtendParams TEXT);
-            """
-        )
-        con.executemany(
-            "INSERT INTO ExecutedInstructions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            [
-                (
-                    row.instr_id,
-                    row.core_id,
-                    row.core_type_id,
-                    row.op,
-                    row.tick,
-                    row.instr_type_id,
-                    row.pc,
-                    json.dumps(row.params),
-                )
-                for row in (_InstrRow(*row) for row in rows)
-            ],
-        )
+    with closing(sqlite3.connect(path)) as con:
+        with con:
+            con.executescript(
+                """
+                CREATE TABLE ExecutedInstructions(
+                    ExecInstrId INTEGER PRIMARY KEY,
+                    ExecInstrCoreId INTEGER,
+                    CoreTypeId INTEGER,
+                    ExecInstrName TEXT,
+                    ExecInstrTickStart INTEGER,
+                    InstrTypeId INTEGER,
+                    SourceInstrAddr INTEGER,
+                    ExtendParams TEXT);
+                """
+            )
+            con.executemany(
+                "INSERT INTO ExecutedInstructions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        row.instr_id,
+                        row.core_id,
+                        row.core_type_id,
+                        row.op,
+                        row.tick,
+                        row.instr_type_id,
+                        row.pc,
+                        json.dumps(row.params),
+                    )
+                    for row in (_InstrRow(*row) for row in rows)
+                ],
+            )
 
 
 class SyncCheckParseTests(unittest.TestCase):

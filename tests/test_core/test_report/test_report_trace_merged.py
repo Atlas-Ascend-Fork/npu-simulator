@@ -29,6 +29,7 @@ import importlib
 import json
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -52,10 +53,14 @@ def _write_helper_db(db_path):
 
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("CREATE TABLE KernelInfo(KernelInfoAttr VARCHAR(60) NOT NULL, KernelInfoVal VARCHAR(60) NOT NULL)")
-        conn.execute("INSERT INTO KernelInfo VALUES ('helper_version', ?)", (version_mod.VERSION,))
-        conn.execute("INSERT INTO KernelInfo VALUES ('contract_version', '7')")
+    with closing(sqlite3.connect(db_path)) as conn:
+        with conn:
+            conn.execute(
+                "CREATE TABLE KernelInfo(KernelInfoAttr VARCHAR(60) NOT NULL, "
+                "KernelInfoVal VARCHAR(60) NOT NULL)"
+            )
+            conn.execute("INSERT INTO KernelInfo VALUES ('helper_version', ?)", (version_mod.VERSION,))
+            conn.execute("INSERT INTO KernelInfo VALUES ('contract_version', '7')")
 
 
 # ---------------------------------------------------------------------------
