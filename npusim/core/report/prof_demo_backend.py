@@ -27,6 +27,8 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
+from npusim.core.public.features import add_feature_list_argument, report_feature_defaults
+
 
 def prof_demo_available() -> bool:
     try:
@@ -45,6 +47,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--camodel-log")
     parser.add_argument("--core-id", default="0")
     parser.add_argument("--vf-report-json", action="store_true")
+    add_feature_list_argument(parser)
     parser.add_argument("--smart-pipes", action="store_true")
     parser.add_argument("--no-ticks-to-ns", action="store_true")
     parser.add_argument("--sliding-window")
@@ -87,7 +90,8 @@ def run_prof_demo(argv: List[str]) -> int:
         "--core-id",
         known.core_id or "0",
     ]
-    if known.vf_report_json:
+    # Fall back to base features when the legacy argv has no explicit selection.
+    if known.vf_report_json or report_feature_defaults(known.feature_list or "")["vf_report_json"]:
         demo_argv.append("--vf-report-json")
     if known.no_ticks_to_ns:
         demo_argv.append("--no-ticks-to-ns")

@@ -298,6 +298,59 @@ class ReportsTest(unittest.TestCase):
         self.assertEqual(entry["instr_profile"]["total_count"], 5)
         self.assertEqual([e["name"] for e in vf["timeline"]], ["RV_VADD", "RV_VLD", "RV_VST", "RV_VADDS", "RV_VMAX"])
 
+    def test_report_cli_explicit_vf_feature_survives_prof_demo_fallback(self):
+        from npusim import version
+
+        connection = sqlite3.connect(self.db)
+        try:
+            connection.execute("INSERT INTO KernelInfo VALUES ('helper_version', ?)", (version.VERSION,))
+            connection.commit()
+        finally:
+            connection.close()
+
+        cases = (
+            ("default", [], False),
+            ("base", ["--feature-list", ""], False),
+            ("blank", ["--feature-list", " "], False),
+            ("other", ["--feature-list", "vec-ipc"], False),
+            ("vf", ["--feature-list", "vf-report-json"], True),
+            ("mixed", ["--feature-list=vec-ipc, vf-report-json"], True),
+            ("reversed", ["--feature-list", "  vf-report-json , vec-ipc  "], True),
+        )
+        for name, options, expected in cases:
+            with self.subTest(features=name):
+                output = self.root / name
+                self._run_cli_with_prof_demo_fallback(output, options)
+                reports = list(output.rglob("summary.json"))
+                self.assertEqual(len(reports), 1)
+                vf_json = reports[0].with_name("input_vf_report.json")
+                self.assertEqual(vf_json.is_file(), expected)
+                if expected:
+                    self.assertEqual(json.loads(vf_json.read_text(encoding="utf-8"))["version"], "1.2")
+
+    def test_prof_demo_fallback_parses_legacy_report_args(self):
+        from npusim.core.report.prof_demo_backend import run_prof_demo
+
+        args = ["report", "--input-db", str(self.db), "-o", str(self.root / "legacy")]
+        with patch("npusim.prof_demo.cli.main", return_value=0) as demo:
+            self.assertEqual(run_prof_demo(args + ["--feature-list", "", "--vf-report-json"]), 0)
+            self.assertIn("--vf-report-json", demo.call_args[0][0])
+
+    def test_prof_demo_fallback_rejects_unknown_features(self):
+        entry = "from npusim.core.report.prof_demo_backend import run_prof_demo_or_exit; run_prof_demo_or_exit()"
+        args = ["report", "--input-db", str(self.db), "-o", str(self.root / "invalid")]
+        for feature in ("VF-REPORT-JSON", "vf-report-json-extra"):
+            with self.subTest(feature=feature):
+                result = subprocess.run(
+                    [sys.executable, "-c", entry] + args + ["--feature-list", feature],
+                    cwd=Path(__file__).resolve().parents[2],
+                    capture_output=True,
+                    encoding="utf-8",
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(feature, result.stderr)
+
     def test_vf_report_json_without_vf(self):
         config.vf_report_json = True
         with sqlite3.connect(self.db) as connection:
@@ -587,6 +640,15 @@ class ReportsTest(unittest.TestCase):
 
     def test_cli_failure(self):
         self.assertEqual(main(["--input-db", str(self.root / "missing.db"), "-o", str(self.root / "reports")]), 1)
+
+    def _run_cli_with_prof_demo_fallback(self, output, options):
+        from npusim.core.report import report_strategy_impl
+        from npusim.main import main as report_cli
+
+        argv = ["npusim", "report", "-e", str(self.db), "-o", str(output)] + options
+        with patch.object(sys, "argv", argv):
+            with patch.object(report_strategy_impl, "get_biprof_runner_module", return_value=None):
+                self.assertEqual(report_cli(), 0)
 
 
 @unittest.skipUnless(
