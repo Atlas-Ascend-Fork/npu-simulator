@@ -37,8 +37,10 @@ NPUSim 运行依赖 CANN 软件包，支持的运行环境为 aarch64、x86_64�
 **方式一：CANN 包预装环境（Web IDE / 已安装 CANN）**
 
 ```bash
+# 载入 CANN 环境变量，实际生效的 Python 目录由 ASCEND_TOOLKIT_HOME 给出
+source /usr/local/Ascend/ascend-toolkit/set_env.sh
 bash ./clear.sh && bash ./build_wheel.sh
-pip3 install dist/*.whl --upgrade -t /usr/local/Ascend/python/site-packages/
+pip3 install dist/*.whl --upgrade -t "${ASCEND_TOOLKIT_HOME}/python/site-packages/"
 ```
 
 **方式二：开发者源码编译安装**
@@ -46,11 +48,13 @@ pip3 install dist/*.whl --upgrade -t /usr/local/Ascend/python/site-packages/
 请先按《[CANN 软件安装指南](https://www.hiascend.com/document/redirect/CannCommunityInstWizard)》安装 CANN toolkit（按需安装 ops 包），然后在仓库根目录执行：
 
 ```bash
+# ${install_path} 为 CANN 安装路径，root 用户默认为 /usr/local/Ascend
+source ${install_path}/ascend-toolkit/set_env.sh
 bash ./clear.sh && bash ./build_wheel.sh
-pip3 install dist/*.whl --upgrade -t ${install_path}/python/site-packages/
+pip3 install dist/*.whl --upgrade -t "${ASCEND_TOOLKIT_HOME}/python/site-packages/"
 ```
 
-其中 `${install_path}` 为 CANN 安装路径，root 用户默认为 `/usr/local/Ascend`。安装完成后执行 `npusim --help` 验证是否生效。
+其中 `${install_path}` 为 CANN 安装路径，root 用户默认为 `/usr/local/Ascend`。实际生效的 Python 目录由 `ASCEND_TOOLKIT_HOME` 指向（CANN 9.x 为 `${install_path}/cann-<版本>/python/site-packages`），不要硬编码 `${install_path}/python/site-packages`：该目录不在 CANN 的 `PYTHONPATH` 中，安装到该目录不会覆盖实际生效的 NPUSim。安装完成后按《快速安装指南》的“验证安装”一节逐项确认（`python3 -c "import npusim; print(npusim.__file__)"`、`which -a npusim`），`Successfully installed` 不代表已生效。
 
 ### 3. 搭建开发与自验证环境
 
