@@ -71,7 +71,7 @@ npusim report -e /path/to/recording -n 0 --feature-list roofline
 |--feature-list | 可选 | 逗号分隔的可选分析功能；空字符串仅保留基础分析。|
 |--soc-version 或 -s | 必选 | 指定模拟目标芯片版本（如：Ascend950）。ktest 模式（-c）下不可指定。|
 |--output 或 -o | 可选 | 生成文件所在路径，可配置为绝对路径或者相对路径，并且执行工具的用户需要具有读写权限。如果未指定路径，则默认在当前目录下保存数据。|
-|--gen-report 或 -g | 可选 | 启用仿真完成后是否进行自动解析，并生成分析报告。默认不自动解析。默认报告选项集已包含 VF JSON 导出；`-g vf` 可显式请求该导出。|
+|--gen-report 或 -g | 可选 | 仿真成功后自动生成分析报告，默认不自动生成。普通 `-g` 按默认功能列表生成报告（不含 `vf-report-json`）；使用 `-g vf` 或在 `--feature-list` 中显式指定 `vf-report-json` 可导出 VF JSON。|
 |--user-option 或 -u | 可选 | 用户自定义算子参数，以命令行选项形式传递给算子程序。ktest 模式（-c）下不生效，指定时工具会打印告警。|
 |--core-id 或 -n | 可选 | 仿真期间启用日志的 AI Core，格式同 report -n：`all`（全核，信息完整但日志量大）、`0-2,12-14`（指定核区间，聚焦关键核兼顾覆盖与效率）、`5`（单核，日志最小分析最快但无法发现跨核问题）。默认仅 core 0（不注入 `CORE_ENABLE_MASK`，沿用模型默认）；配合 -g 且未指定时自动报告同样使用 core 0。|
 |--case-dir 或 -c | 可选 | ktest 模式：指定用例目录，工具以 `camodel ./sim` 方式运行仿真，并将该目录软链接为 `case`（用例目录需含 top.json，用于探测芯片数量）。指定后 user_app 与 -s/--soc-version 不可同时使用；--chip 与 -u 不生效（拓扑由 top.json 决定），指定时工具会打印告警；-n 生效（写入 CORE_ENABLE_MASK）。|
