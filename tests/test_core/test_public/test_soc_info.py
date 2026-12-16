@@ -60,6 +60,12 @@ class SocInfoTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_core_id("abc", 32)
 
+    def test_parse_core_id_rejects_empty_list_items(self):
+        for core_id in ("1,,3", "0,", ",0", "0, ,1", " "):
+            with self.subTest(core_id=core_id):
+                with self.assertRaisesRegex(ValueError, "Invalid core-id token"):
+                    parse_core_id(core_id, 32)
+
     def test_parse_core_id_zero_max_cores(self):
         with self.assertRaises(ValueError):
             parse_core_id("0", 0)

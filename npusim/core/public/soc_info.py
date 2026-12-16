@@ -89,7 +89,7 @@ def parse_core_id(
     for part in normalized.split(","):
         part = part.strip()
         if not part:
-            continue
+            raise ValueError("Invalid core-id token ''; expected integer or 'a-b' range.")
         try:
             if "-" in part:
                 start_str, end_str = part.split("-", 1)
@@ -103,8 +103,6 @@ def parse_core_id(
             raise ValueError(f"Core range '{part}' out of bounds [0, {max_cores - 1}]")
         result.extend(range(lo, hi + 1))
 
-    if not result:
-        return default
     return tuple(sorted(set(result)))
 
 
