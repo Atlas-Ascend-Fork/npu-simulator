@@ -9,13 +9,15 @@
 
 ## 方式1：Web IDE 环境
 
-Web IDE环境已安装必备的驱动固件、软件包和依赖。更多信息见[一站式开发平台介绍](https://gitcode.com/org/cann/discussions/54)。
+对于无昇腾设备的开发者，可直接使用Web IDE开发平台，即“**CANN一站式开发平台**”，该平台为您提供在线可直接运行的昇腾环境，环境中已安装必备的驱动固件、软件包和依赖，无需手动安装。
 
-1. 进入开源项目，单击“`CANNLab`”按钮，使用已认证过的华为云账号登录。若未注册或认证，请根据页面提示进行注册和认证。
+> **说明**：环境默认安装最新商发版CANN包，源码下载时注意与软件配套。更多关于开发平台的介绍请参考[CANNLab指导](https://gitcode.com/org/cann/cannlab/docs)。
+
+1. 进入开源项目，单击“`CANNLab`”按钮，若未注册或认证，请根据页面提示进行注册和认证。
 
    <img src="../figures/cloudIDE.png" alt="CANNLab"  width="750px" height="90px">
 
-2. 根据页面提示创建并启动云开发环境，单击“`连接 > WebIDE `”进入一站式开发平台，开源项目的源码资源默认在 `/mnt/workspace` 目录下。
+2. 根据页面提示创建环境并配置规格，启动云开发环境后，单击“`连接`”进入一站式开发平台，开源项目的源码资源默认在`/mnt/workspace`目录下。
 
    <img src="../figures/webIDE.png" alt="云平台"  width="1000px" height="150px">
 
