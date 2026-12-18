@@ -380,34 +380,8 @@ class CannsimRecord:
         接 SIGINT：KeyboardInterrupt 时标记 self._interrupted=True，
         调用方 record() 负责打中断提示并归档已产出的部分资产。
         """
-        # Multi-device CC chip count: --chip overrides env; otherwise use $CAMODEL_SIM_RANK_SIZE.
-        if self.chip and self.chip > 0:
-            os.environ["CAMODEL_SIM_RANK_SIZE"] = str(self.chip)
-            self.cc_chip = self.chip
-        else:
-            self.cc_chip = cc_chip_of(os.environ)
-
-        if self.cc_chip > CC_MAX_CHIP:
-            print_error(
-                f"CC chip count {self.cc_chip} exceeds the max supported {CC_MAX_CHIP} "
-                "(HcclCombinOpParam950 windowsIn capacity); "
-                "reduce --chip / CAMODEL_SIM_RANK_SIZE."
-            )
-            return False
-
         try:
-            env = build_execution_env(
-                os.environ,
-                self.ca_model_path,
-                self.record_dir,
-                self.origin_soc_version,
-                self.resolved_cores,
-                is_python_launch,
-                object_file=self.object_file,
-                model=self.model,
-                cc_chip=self.cc_chip,
-                feature_list=self.feature_list,
-            )
+            env = self._build_launch_env(is_python_launch)
         except RecordPathError as e:
             print_error(str(e))
             return False
@@ -524,6 +498,36 @@ class CannsimRecord:
         print("[3/3] Simulation")
         ok = self.stage3_execute()
         return ok
+
+    def _build_launch_env(self, is_python_launch: bool) -> dict:
+        """Apply chip overrides only to this launch and validate the resulting rank count."""
+        # Multi-device CC chip count: --chip overrides env; otherwise use $CAMODEL_SIM_RANK_SIZE.
+        base_env = os.environ.copy()
+        if self.chip and self.chip > 0:
+            base_env["CAMODEL_SIM_RANK_SIZE"] = str(self.chip)
+            self.cc_chip = self.chip
+        else:
+            self.cc_chip = cc_chip_of(base_env)
+
+        if self.cc_chip > CC_MAX_CHIP:
+            raise RecordPathError(
+                f"CC chip count {self.cc_chip} exceeds the max supported {CC_MAX_CHIP} "
+                "(HcclCombinOpParam950 windowsIn capacity); "
+                "reduce --chip / CAMODEL_SIM_RANK_SIZE."
+            )
+
+        return build_execution_env(
+            base_env,
+            self.ca_model_path,
+            self.record_dir,
+            self.origin_soc_version,
+            self.resolved_cores,
+            is_python_launch,
+            object_file=self.object_file,
+            model=self.model,
+            cc_chip=self.cc_chip,
+            feature_list=self.feature_list,
+        )
 
 
 # ------------------------------ 入口 ------------------------------

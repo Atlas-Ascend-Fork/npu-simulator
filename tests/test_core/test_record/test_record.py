@@ -18,9 +18,11 @@
 import importlib
 import io
 import os
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
@@ -285,6 +287,38 @@ class Stage3ExecuteTests(unittest.TestCase):
             ok = self.r.stage3_execute()
             self.assertFalse(ok, "RecordPathError should be caught in _execute_user_app")
             self.assertFalse(self.r._interrupted)
+
+
+class ChipEnvironmentTests(unittest.TestCase):
+    def test_chip_override_only_applies_to_the_current_subprocess(self):
+        runtime = importlib.import_module("npusim.core.record.runtime")
+        rank_key = "CAMODEL_SIM_RANK_SIZE"
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {rank_key: "1"}), patch.object(
+            runtime, "_find_cannsim_helper_lib", return_value=Path("cannsim_helper")
+        ), patch.object(runtime, "_prepend_ld_preload", return_value=""), patch.object(
+            runtime, "_find_or_build_scope_filter", return_value=None
+        ), patch.object(_record_mod, "cc_swap_hccl", return_value=None):
+            root = Path(tmp)
+            rank_file = root / "rank.txt"
+            child = f"import os; from pathlib import Path; Path('rank.txt').write_text(os.environ[{rank_key!r}])"
+            argv = [sys.executable, "-c", child]
+            ranks = []
+            for chip in (2, 0):
+                cfg = RecordConfig(user_app=sys.executable, output=root, soc_version="Ascend950", chip=chip)
+                r = CannsimRecord(cfg)
+                r.launch = replace(r.launch, kind="command", argv=argv, cwd=root, asset_roots=(root,), is_python=True)
+                r.ca_model_path = root
+                r.target_dir = root / "target"
+                r.record_dir = root / "record"
+                r.record_dir.mkdir(exist_ok=True)
+                r.cannsim_log = r.record_dir / "npusim.log"
+                with patch.object(_record_mod, "archive_assets", return_value=True), patch.object(
+                    _record_mod, "archive_instr_bin_glob", return_value=True
+                ):
+                    self.assertTrue(r.stage3_execute())
+                ranks.append(rank_file.read_text(encoding="utf-8"))
+            self.assertEqual(ranks, ["2", "1"])
+            self.assertEqual(os.environ[rank_key], "1")
 
 
 class AicoreObjectArchiveTests(unittest.TestCase):
