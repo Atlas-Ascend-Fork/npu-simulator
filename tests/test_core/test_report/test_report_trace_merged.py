@@ -140,6 +140,36 @@ def _build_single_chip_layout(root, kernels=(0,), cores=(0, 1), families=None):
                 json.dump(_make_core_trace(families.get(core, ["AIC"])), f)
 
 
+class DisplayTimeUnitTests(unittest.TestCase):
+    def test_merge_chip_uses_first_available_unit(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            self._build_traces(root)
+            output = root / "chip0_result" / "merged.json"
+            merge_chip(str(root / "chip0_result"), "kernel_0_reports", str(output))
+            self.assertEqual(json.loads(output.read_text())["displayTimeUnit"], "ms")
+
+    def test_merge_all_uses_first_available_unit(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            self._build_traces(root)
+            output = root / "merged.json"
+            merge_all(str(root), str(output))
+            self.assertEqual(json.loads(output.read_text())["displayTimeUnit"], "ms")
+
+    def _build_traces(self, root):
+        for core in (0, 1):
+            core_dir = root / "chip0_result" / "results" / "kernel_0_reports" / f"core_{core}"
+            core_dir.mkdir(parents=True)
+            trace = _make_core_trace(["AIC"])
+            if core == 0:
+                trace.pop("displayTimeUnit")
+            else:
+                trace["displayTimeUnit"] = "ms"
+            with open(core_dir / f"trace_core{core}.json", "w") as stream:
+                json.dump(trace, stream)
+
+
 # ---------------------------------------------------------------------------
 # merge_chip
 # ---------------------------------------------------------------------------

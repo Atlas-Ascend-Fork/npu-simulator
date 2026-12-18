@@ -369,7 +369,6 @@ def merge_chip(chip_dir, kernel_dir, output_path):
 
     merged_events = []
     display_time_unit = None
-    first_core_loaded = False
 
     # First pass: load each core's trace and collect its families.
     # The loaded data is cached so the remap pass below can reuse it
@@ -400,9 +399,8 @@ def merge_chip(chip_dir, kernel_dir, output_path):
 
         core_events, family_map, dtu = core_cache[core_idx]
 
-        if not first_core_loaded:
+        if display_time_unit is None and dtu is not None:
             display_time_unit = dtu
-            first_core_loaded = True
 
         # merge_chip handles one chip/kernel whose core traces share one DB:
         # the raw flow ids are already unique and must stay unchanged so that
@@ -472,7 +470,6 @@ def _merge_task_cores(task_core_info, task_core_cache, pid_sort_index):
     merged_events = []
     emitted_pids = set()
     display_time_unit = None
-    first_core_loaded = False
 
     for chip_idx, kernel_idx, chip_dir, kernel_dir, cores_list in task_core_info:
         reports_root = os.path.join(chip_dir, "results", kernel_dir)
@@ -487,9 +484,8 @@ def _merge_task_cores(task_core_info, task_core_cache, pid_sort_index):
                 continue
 
             core_events, family_map, dtu = task_core_cache[cache_key]
-            if not first_core_loaded:
+            if display_time_unit is None and dtu is not None:
                 display_time_unit = dtu
-                first_core_loaded = True
 
             _remap_core_events(
                 core_events,
