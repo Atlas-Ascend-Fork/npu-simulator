@@ -957,7 +957,7 @@ def _race_scanline(
         # the old code iterated in history insertion order (= sweep order); the interval tree queries by address order,
         # so we re-sort by seq (insertion order) to restore the exact output order
         _scan_timeline_history_order = lambda nodes: sorted(nodes, key=lambda nd: nd.seq)
-        for addr, is_start, _, ev in endpoints:
+        for _addr, is_start, _, ev in endpoints:
             if is_start:
                 cur_lo = ev.addr
                 cur_hi = ev.addr + ev.size
@@ -1335,7 +1335,7 @@ def detect_cross_pipe_races(
     for ev in rw_events:
         by_core_sub_buf.setdefault((ev.core, ev.sub, ev.buf_kind), []).append(ev)
 
-    for (core, sub, buf_kind), events in by_core_sub_buf.items():
+    for (core, sub, _buf_kind), events in by_core_sub_buf.items():
         events_sorted = sorted(events, key=lambda e: (e.tick, e.file_order))
 
         def _make_violation(rule, ev, interval, other, other_interval, kind_tag):
@@ -1465,7 +1465,7 @@ def detect_same_pipe_races(
             continue  # pipe unknown, skip
         by_core_sub_buf_pipe.setdefault((ev.core, ev.sub, ev.buf_kind, pipe), []).append(ev)
 
-    for (core, sub, buf_kind, pipe), events in by_core_sub_buf_pipe.items():
+    for (core, sub, _buf_kind, pipe), events in by_core_sub_buf_pipe.items():
         events_sorted = sorted(events, key=lambda e: (e.tick, e.file_order))
 
         def _make_violation(rule, ev, interval, other, other_interval, kind_tag):
@@ -2357,7 +2357,7 @@ def fmt_gm_violations(gm_errors: List[GmViolation]) -> List[str]:
             by_instr: Dict[int, List[GmViolation]] = {}
             for v in vs:
                 by_instr.setdefault(v.instr_id, []).append(v)
-            for iid, gvs in by_instr.items():
+            for _iid, gvs in by_instr.items():
                 v0 = gvs[0]
                 core_disp = v0.cores if v0.cores else str(v0.core)
                 base = (
