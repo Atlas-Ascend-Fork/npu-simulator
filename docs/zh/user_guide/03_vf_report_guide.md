@@ -117,7 +117,7 @@ npusim_out/
 ## 4. 使用 jq 快速分析
 
 ```bash
-VF_JSON=./kernel_launch_0_vf_report.json
+VF_JSON=./0001_pure_vf_vf_report.json
 ```
 
 ### 4.1 查看 Kernel 概览

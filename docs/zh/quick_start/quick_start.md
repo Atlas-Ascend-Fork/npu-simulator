@@ -74,4 +74,4 @@ Parallel Simulation: All threads are joined.
 trace_core0.json
 ```
 
-在 Chrome 浏览器中输入“chrome://tracing”地址，并将生成的指令流水图文件（trace_core0.json）拖到空白处打开，具体参数介绍参考“仿真结果解析”章节。
+在 Chrome 浏览器中输入“chrome://tracing”地址，并将生成的指令流水图文件（trace_core0.json）拖到空白处打开，具体参数介绍参考《用户指南》的[数据分析（report模式）](../user_guide/01_user_guide.md#数据分析report模式)章节。

@@ -140,7 +140,7 @@ OAT hook 来自远程 compliance 仓（`HiAgent/compliance`），pre-commit 首�
 - **ruff-format 报 diff**：执行 `ruff format npusim/ tests/` 原地格式化后重新提交。
 - **pytest 失败**：查看 `-v` 输出定位具体用例，区分实现错误、依赖缺失与环境限制；`skip` 表示未执行，不能当作通过或一概归为 flaky。
 - **py37_compat 失败**：改用 3.7 兼容语法/API；延迟注解只影响注解求值，不能修复新版语法或标准库 API 不兼容。
-- **macOS 临时目录路径断言失败**：`test_report_backends.py::ReportBackendTests::test_record_db_directory_is_the_only_report_input` 使用 `/tmp` 构造预期路径，但实际路径可能解析为 `/private/tmp`；如出现该差异，记录为环境相关失败并提交问题，不将该用例标为通过，也不通过跳过来隐去失败。
+- **macOS 临时目录路径断言失败**：`test_report.py::ReportTests::test_record_db_directory_is_the_only_report_input` 使用 `/tmp` 构造预期路径，但实际路径可能解析为 `/private/tmp`；如出现该差异，记录为环境相关失败并提交问题，不将该用例标为通过，也不通过跳过来隐去失败。
 - **OAT / pre-commit 无法启动**：检查当前虚拟环境、网络和工具安装；安装失败或扫描未执行应标记为未验证，不得写通过。
 
 ## 五、编码风格约定
