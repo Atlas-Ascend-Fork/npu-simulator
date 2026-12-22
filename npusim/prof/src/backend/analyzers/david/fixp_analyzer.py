@@ -145,7 +145,7 @@ class Ascend950FixpAnalyzer(IAnalyzer):
             nz2dn_enable=False,
             c0_padding_enable=None,
             dst_mode=None,
-            dst_ub_mask=0,
+            dst_ub_mask=ep.get("dst_ub_mask", 0),
             processed_bytes=ep.processed_bytes or 0,
         )
 

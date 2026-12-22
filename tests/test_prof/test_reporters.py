@@ -15,6 +15,7 @@
 
 """Tests for BiProf report generation and per-DB handling."""
 
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -30,6 +31,8 @@ from npusim.prof.src.common.biprof_context import biprof_ctx
 import pytest
 
 from npusim.prof.src.backend.analyzers.david.dma_mov_load_2d_analyzer import Ascend950DMAMovLoad2DAnalyzer
+from npusim.prof.src.backend.analyzers.david.fixp_analyzer import Ascend950FixpAnalyzer
+from npusim.prof.src.backend.analyzers.roofline_analyzer import RooflineAnalyzer
 from npusim.prof.src.backend.database import database_handler
 from npusim.prof.src.backend.reporters import HotspotsDbOnlyReporter
 from npusim.prof.src.common.biprof_enum import SubQueueType
@@ -56,6 +59,8 @@ def load2d_database(tmp_path, monkeypatch):
                 ExecInstrId INTEGER, ConflictCount INTEGER, ConflictInstrs TEXT
             );
             CREATE TABLE DispatchTime(ExecInstrId INTEGER, DispatchTimeTick INTEGER);
+            CREATE TABLE KernelInfo(KernelInfoAttr TEXT PRIMARY KEY, KernelInfoVal TEXT);
+            INSERT INTO KernelInfo VALUES ('frequency_ghz', '1.0');
         """)
         sql_dir = Path(__file__).resolve().parents[2] / "npusim" / "prof" / "src" / "sql"
         for filename in ("bridge.sql", "analysis.sql"):
@@ -69,8 +74,6 @@ def load2d_database(tmp_path, monkeypatch):
 @pytest.mark.parametrize("instr_name", ["LOAD_2Dv2", "LOAD_MX_2Dv2"])
 @pytest.mark.parametrize("starts", [(4096, 8192), (0, 128), (128, 0)])
 def test_load2d_trace_preserves_independent_start_positions(load2d_database, builder_cls, instr_name, starts):
-    import json
-
     m_start, k_start = starts
     params = json.dumps({"src_mem": "L1", "m_start_pos": m_start, "k_start_pos": k_start, "m_step": 2, "k_step": 3})
     load2d_database.execute(
@@ -90,6 +93,61 @@ def test_load2d_trace_preserves_independent_start_positions(load2d_database, bui
     assert events[0]["args"]["k_start_pos_bytes"] == k_start
     assert events[0]["args"]["m_step_bytes"] == 2
     assert events[0]["args"]["k_step_bytes"] == 3
+
+
+@pytest.mark.parametrize("dst_mem", ["OUT", "UB"])
+@pytest.mark.parametrize("ub_mask", [None, 0, 1, 2, 3])
+def test_fixp_preserves_recorded_ub_destination_mask(load2d_database, ub_mask, dst_mem):
+    params = {
+        "m": 128,
+        "n": 128,
+        "processed_bytes": 65536,
+        "src_mem": "L0C",
+        "dst_mem": dst_mem,
+        "instr_type": "FIXP",
+        "core_type": "AIC",
+    }
+    if ub_mask is not None:
+        params["dst_ub_mask"] = ub_mask
+    load2d_database.execute(
+        "INSERT INTO ExecutedInstructions VALUES (1,4096,10,20,?,?,?,?,?,?)",
+        ("FIX_L0C_TO_DST", "", 3, 0, 1, json.dumps(params)),
+    )
+    mmad_params = {
+        "m": 16,
+        "n": 16,
+        "k": 16,
+        "matrix_c_dtype": "f16",
+        "core_type": "AIC",
+    }
+    load2d_database.execute(
+        "INSERT INTO ExecutedInstructions VALUES (2,4096,20,30,?,?,?,?,?,?)",
+        ("MMAD", "", 3, 0, 1, json.dumps(mmad_params)),
+    )
+    load2d_database.execute("INSERT INTO Functions VALUES (4096, 256, 'kernel')")
+    instr = load2d_database.execute("SELECT * FROM ExecutedInstructions WHERE ExecInstrId = 1").fetchone()
+    expected_mask = 0 if ub_mask is None else ub_mask
+
+    analyzer = Ascend950FixpAnalyzer()
+    fixp = analyzer.process_instruction(instr)
+    assert fixp is not None
+    assert fixp.dst_ub_mask == expected_mask
+
+    analyzer.add_fixp(instr["ExecInstrId"], fixp)
+
+    row = load2d_database.execute("SELECT DstUBMask FROM FixpParams WHERE ExecInstrId = 1").fetchone()
+    assert row["DstUBMask"] == expected_mask
+
+    RooflineAnalyzer().process()
+    points = {
+        r["MemoryLevel"]: r["ProcessedBytes"]
+        for r in load2d_database.execute("SELECT MemoryLevel, ProcessedBytes FROM RooflinePoints").fetchall()
+    }
+    assert points["CUBE-L0"] == 65536
+    if dst_mem == "OUT":
+        assert points["CUBE-OUT"] == (32768 if expected_mask == 3 else 65536)
+    else:
+        assert "CUBE-OUT" not in points
 
 
 def test_summary_diagnosis_without_utilized_pipelines(load2d_database):
