@@ -27,6 +27,7 @@ Covers:
 
 import importlib
 import json
+import os
 import tempfile
 import unittest
 from contextlib import closing
@@ -45,6 +46,7 @@ from npusim.core.report.report_trace_merged import (
 report_mod = importlib.import_module("npusim.core.report.report")
 main_mod = importlib.import_module("npusim.main")
 version_mod = importlib.import_module("npusim.version")
+trace_mod = importlib.import_module("npusim.core.report.report_trace_merged")
 
 
 def _write_helper_db(db_path):
@@ -56,8 +58,7 @@ def _write_helper_db(db_path):
     with closing(sqlite3.connect(db_path)) as conn:
         with conn:
             conn.execute(
-                "CREATE TABLE KernelInfo(KernelInfoAttr VARCHAR(60) NOT NULL, "
-                "KernelInfoVal VARCHAR(60) NOT NULL)"
+                "CREATE TABLE KernelInfo(KernelInfoAttr VARCHAR(60) NOT NULL, KernelInfoVal VARCHAR(60) NOT NULL)"
             )
             conn.execute("INSERT INTO KernelInfo VALUES ('helper_version', ?)", (version_mod.VERSION,))
             conn.execute("INSERT INTO KernelInfo VALUES ('contract_version', '7')")
@@ -831,6 +832,12 @@ class KernelOutputCollisionTests(unittest.TestCase):
             core_dir.mkdir(parents=True)
             (core_dir / "trace_core0.json").write_text(json.dumps(_make_realistic_core_trace()))
 
+    @staticmethod
+    def _rename_instruction(trace, name):
+        for event in trace["traceEvents"]:
+            if event.get("name") == "instr":
+                event["name"] = name
+
     def test_unparsable_names_get_distinct_outputs(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
             root = Path(tmp)
@@ -841,3 +848,53 @@ class KernelOutputCollisionTests(unittest.TestCase):
             self.assertEqual(len(set(out_names)), 2)
             self.assertIn("trace_chip0_kernel0.json", out_names)
             self.assertIn("trace_chip0_kernel0_2.json", out_names)
+
+    def test_global_merge_preserves_colliding_kernel_traces(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            for name in ("alpha", "beta"):
+                core = root / "chip0_result" / "results" / f"kernel_0000_{name}_reports" / "core_0"
+                core.mkdir(parents=True)
+                trace = _make_realistic_core_trace()
+                self._rename_instruction(trace, name)
+                (core / "trace_core0.json").write_text(json.dumps(trace))
+
+            report_mod._merge_core_traces(root)
+            events = json.loads((root / "trace_allchips.json").read_text())["traceEvents"]
+            instructions = [(e["name"], e["pid"]) for e in events if e.get("name") in ("alpha", "beta")]
+            self.assertCountEqual(
+                instructions, [("alpha", "CHIP0.KERNEL0.CORE0.AIC"), ("beta", "CHIP0.KERNEL0_2.CORE0.AIC")]
+            )
+            self.assertEqual(len({e["id"] for e in events if e.get("ph") == "s"}), 2)
+
+    def test_global_merge_orders_real_reports_by_launch_and_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            results = root / "chip0_result" / "results"
+            names = ("kernel_2_beta_reports", "kernel_10_reports", "kernel_2_alpha_reports")
+            self._seed(root, names)
+            for name in names:
+                trace_path = results / name / "core_0" / "trace_core0.json"
+                trace = json.loads(trace_path.read_text())
+                self._rename_instruction(trace, name)
+                trace_path.write_text(json.dumps(trace))
+
+            listdir = os.listdir
+
+            def list_report_dirs(path):
+                return list(names) if Path(path) == results else listdir(path)
+
+            out = root / "trace_allchips.json"
+            with patch.object(trace_mod.os, "listdir", side_effect=list_report_dirs):
+                self.assertEqual(merge_all(str(root), str(out))["num_tasks"], 3)
+
+            events = json.loads(out.read_text())["traceEvents"]
+            instructions = [(event["name"], event["pid"]) for event in events if event.get("name") in names]
+            self.assertEqual(
+                instructions,
+                [
+                    ("kernel_2_alpha_reports", "CHIP0.KERNEL2.CORE0.AIC"),
+                    ("kernel_2_beta_reports", "CHIP0.KERNEL2_2.CORE0.AIC"),
+                    ("kernel_10_reports", "CHIP0.KERNEL10.CORE0.AIC"),
+                ],
+            )

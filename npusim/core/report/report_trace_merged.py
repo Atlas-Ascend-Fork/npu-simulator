@@ -21,6 +21,7 @@ import gzip
 import json
 import os
 import re
+from typing import List, NamedTuple
 
 from npusim.core.public.comm import print_warn
 
@@ -471,14 +472,14 @@ def _merge_task_cores(task_core_info, task_core_cache, pid_sort_index):
     emitted_pids = set()
     display_time_unit = None
 
-    for chip_idx, kernel_idx, chip_dir, kernel_dir, cores_list in task_core_info:
+    for chip_idx, kernel_label, chip_dir, kernel_dir, cores_list in task_core_info:
         reports_root = os.path.join(chip_dir, "results", kernel_dir)
 
-        def make_pid_func(core_idx, family):
-            return PID_TEMPLATE_GLOBAL.format(chip=chip_idx, kernel=kernel_idx, n=core_idx, family=family)
+        def make_pid_func(core_idx, family, chip=chip_idx, kernel=kernel_label):
+            return PID_TEMPLATE_GLOBAL.format(chip=chip, kernel=kernel, n=core_idx, family=family)
 
         for core_idx, core_name in cores_list:
-            cache_key = (chip_idx, kernel_idx, core_idx)
+            cache_key = (chip_idx, kernel_label, core_idx)
             if cache_key not in task_core_cache:
                 print_warn(f"missing trace file in {os.path.join(reports_root, core_name)}")
                 continue
@@ -495,7 +496,7 @@ def _merge_task_cores(task_core_info, task_core_cache, pid_sort_index):
                 pid_sort_index,
                 emitted_pids,
                 merged_events,
-                flow_scope=f"CHIP{chip_idx}.KERNEL{kernel_idx}",
+                flow_scope=f"CHIP{chip_idx}.KERNEL{kernel_label}",
             )
 
     return merged_events, display_time_unit
@@ -504,37 +505,29 @@ def _merge_task_cores(task_core_info, task_core_cache, pid_sort_index):
 def merge_all(report_dir, output_path):
     """Merge every chip's every kernel's per-core traces into one global trace.
 
-    Discovers all (chip, kernel) tasks via :func:`discover_chip_tasks`,
-    then merges all cores of all tasks into a single output file. Pids are
+    Discovers all (chip, kernel) tasks, then merges all cores of all tasks
+    into a single output file. Pids are
     globally unique and formatted as
     ``CHIP{chip}.KERNEL{kernel}.CORE{n}.{family}``.
 
     Returns summary stats for verification.
     """
-    tasks = discover_chip_tasks(report_dir)
+    tasks = _discover_task_specs(report_dir)
     if not tasks:
         raise FileNotFoundError(f"No chip*/results/*_reports or results/*_reports found under {report_dir}")
 
-    # Build the ordered list of (chip_idx, kernel_idx, chip_dir, kernel_dir).
-    task_infos = []
-    for chip_dir, kernel_dir, _ in tasks:
-        chip_idx = _extract_chip_index(chip_dir)
-        kernel_idx = _extract_kernel_index(kernel_dir)
-        task_infos.append((chip_idx, kernel_idx, chip_dir, kernel_dir))
-    # Sort by (chip, kernel) so process order is deterministic.
-    task_infos.sort(key=lambda t: (t[0], t[1]))
+    # Use the report directory order that assigns labels when launch indices collide.
+    tasks.sort(key=lambda task: (task.chip_idx, task.launch_idx, task.kernel_dir))
 
     # First pass: load each core's trace and collect families per
     # (chip, kernel, core). The loaded data is cached so the remap pass
     # below can reuse it without re-reading the file.
-    # task_core_info[item] = (chip_idx, kernel_idx, chip_dir, kernel_dir,
-    #                          [(core_idx, core_name), ...])
-    # task_core_families[(chip_idx,kernel_idx,core_idx)] = sorted families
-    # task_core_cache[(chip_idx,kernel_idx,core_idx)] = (events, family_map, dtu)
     task_core_info = []
     task_core_families = {}
     task_core_cache = {}
-    for chip_idx, kernel_idx, chip_dir, kernel_dir in task_infos:
+    for task in tasks:
+        chip_idx, kernel_label = task.chip_idx, task.kernel_label
+        chip_dir, kernel_dir = task.chip_dir, task.kernel_dir
         reports_root = os.path.join(chip_dir, "results", kernel_dir)
         try:
             core_names = _list_core_dirs(reports_root)
@@ -544,9 +537,9 @@ def merge_all(report_dir, output_path):
         core_families, core_cache = _collect_core_families(reports_root, core_names)
         cores_list = [(int(cn.split("_")[1]), cn) for cn in core_names if int(cn.split("_")[1]) in core_families]
         for core_idx, families in core_families.items():
-            task_core_families[(chip_idx, kernel_idx, core_idx)] = families
-            task_core_cache[(chip_idx, kernel_idx, core_idx)] = core_cache[core_idx]
-        task_core_info.append((chip_idx, kernel_idx, chip_dir, kernel_dir, cores_list))
+            task_core_families[(chip_idx, kernel_label, core_idx)] = families
+            task_core_cache[(chip_idx, kernel_label, core_idx)] = core_cache[core_idx]
+        task_core_info.append((chip_idx, kernel_label, chip_dir, kernel_dir, cores_list))
 
     # Assign global process_sort_index in the order
     #   CHIP0.KERNEL0.CORE0.<fam0>, CHIP0.KERNEL0.CORE0.<fam1>, ...,
@@ -555,10 +548,10 @@ def merge_all(report_dir, output_path):
     #   CHIP1.KERNEL0.CORE0.<fam0>, ...
     pid_sort_index = {}
     sort_idx = 1
-    for chip_idx, kernel_idx, _chip_dir, _kernel_dir, cores_list in task_core_info:
+    for chip_idx, kernel_label, _chip_dir, _kernel_dir, cores_list in task_core_info:
         for core_idx, _ in cores_list:
-            for family in task_core_families.get((chip_idx, kernel_idx, core_idx), []):
-                pid = PID_TEMPLATE_GLOBAL.format(chip=chip_idx, kernel=kernel_idx, n=core_idx, family=family)
+            for family in task_core_families.get((chip_idx, kernel_label, core_idx), []):
+                pid = PID_TEMPLATE_GLOBAL.format(chip=chip_idx, kernel=kernel_label, n=core_idx, family=family)
                 pid_sort_index[pid] = sort_idx
                 sort_idx += 1
 
@@ -571,21 +564,31 @@ def merge_all(report_dir, output_path):
 
     return {
         "output_path": output_path,
-        "num_tasks": len(task_infos),
+        "num_tasks": len(tasks),
         "num_events": len(merged_events),
         "display_time_unit": display_time_unit,
         "num_pids": len(pid_sort_index),
     }
 
 
-def _collect_tasks_for_chip(chip_dir):
-    """Collect (chip_dir, kernel_reports_dir, output_path) tasks for one chip.
+class _MergeTask(NamedTuple):
+    chip_dir: str
+    kernel_dir: str
+    output_path: str
+    chip_idx: int
+    launch_idx: int
+    kernel_label: str
+
+
+def _collect_tasks_for_chip(chip_dir) -> List[_MergeTask]:
+    """Collect typed kernel merge tasks for one chip.
 
     Scans ``<chip_dir>/results/`` for any ``*_reports`` subdirectory.
     Output is written as ``<chip_dir>/trace_chip{N}_kernel{N}.json`` where
     the chip and kernel indices are extracted from the directory names.
     Returns an empty list if ``results/`` is missing or has no ``*_reports``.
     """
+    chip_dir = os.fspath(chip_dir)
     results_dir = os.path.join(chip_dir, "results")
     if not os.path.isdir(results_dir):
         print_warn(f"no results/ dir in {chip_dir}, skipping")
@@ -600,24 +603,24 @@ def _collect_tasks_for_chip(chip_dir):
         return []
     chip_idx = _extract_chip_index(chip_dir)
     tasks = []
-    used_names = {}
+    used_labels = {}
+    out_stem = f"trace_chip{chip_idx}_kernel"
     for kernel_dir in kernel_dirs:
-        kernel_idx = _extract_kernel_index(kernel_dir)
-        out_name = f"trace_chip{chip_idx}_kernel{kernel_idx}.json"
-        if out_name in used_names:
-            stem = out_name[: -len(".json")]
+        launch_idx = _extract_kernel_index(kernel_dir)
+        kernel_label = str(launch_idx)
+        if kernel_label in used_labels:
             suffix = 2
-            while f"{stem}_{suffix}.json" in used_names:
+            while f"{launch_idx}_{suffix}" in used_labels:
                 suffix += 1
-            renamed = f"{stem}_{suffix}.json"
+            unique_label = f"{launch_idx}_{suffix}"
             print_warn(
-                f"kernel index collision: '{kernel_dir}' and '{used_names[out_name]}' "
-                f"both map to {out_name}; writing '{renamed}' instead"
+                f"kernel index collision: '{kernel_dir}' and '{used_labels[kernel_label]}' "
+                f"both map to {out_stem}{kernel_label}.json; writing '{out_stem}{unique_label}.json' instead"
             )
-            out_name = renamed
-        used_names[out_name] = kernel_dir
-        out_path = os.path.join(chip_dir, out_name)
-        tasks.append((chip_dir, kernel_dir, out_path))
+            kernel_label = unique_label
+        used_labels[kernel_label] = kernel_dir
+        out_path = os.path.join(chip_dir, f"{out_stem}{kernel_label}.json")
+        tasks.append(_MergeTask(chip_dir, kernel_dir, out_path, chip_idx, launch_idx, kernel_label))
     return tasks
 
 
@@ -639,6 +642,10 @@ def discover_chip_tasks(report_dir):
     kernel-report batches, and for single-card runs, without hard-coding
     names.
     """
+    return [(task.chip_dir, task.kernel_dir, task.output_path) for task in _discover_task_specs(report_dir)]
+
+
+def _discover_task_specs(report_dir) -> List[_MergeTask]:
     tasks = []
     chip_dirs = []
     for entry in sorted(os.listdir(report_dir)):
