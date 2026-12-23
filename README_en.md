@@ -1,6 +1,9 @@
 <h1 align="center">NPUSim</h1>
 
 <div align="center">
+
+English | [简体中文](./README.md)
+
 <p><b><span style="font-size:24px;">Ascend NPU Debugging and Tuning Simulation Tool</span></b></p>
 </div>
 
@@ -39,6 +42,7 @@ The key directory structure is as follows:
 
 ```text
 ├── docs/                                          # Project documentation directory
+│   ├── en/                                        # English documentation (quick start, user guides, typical cases, and more)
 │   └── zh/                                        # Chinese documentation (quick start, user guides, typical cases, and more)
 ├── npusim/                                        # Main directory of the NPUSim core source code
 │   ├── core/                                      # Core implementation logic
@@ -63,7 +67,12 @@ The key directory structure is as follows:
 ├── clear.sh                                       # Build cleanup script
 ├── pyproject.toml                                 # Project and code quality tool configuration
 ├── setup.py                                       # Python package build and installation configuration
-└── README.md                                      # Project description document
+├── CONTRIBUTING.md                                # Contribution guidelines (Chinese)
+├── CONTRIBUTING_en.md                             # Contribution guidelines (English)
+├── SECURITY.md                                    # Security statement (Chinese)
+├── SECURITY_en.md                                 # Security statement (English)
+├── README.md                                      # Project description document (Chinese)
+└── README_en.md                                   # Project description document (English)
 ```
 
 ## Build and Installation

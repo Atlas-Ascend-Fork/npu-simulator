@@ -1,13 +1,18 @@
 <h1 align="center">NPUSim</h1>
 
 <div align="center">
+
+简体中文 | [English](./README_en.md)
+
 <p><b><span style="font-size:24px;">昇腾 NPU 调试调优仿真工具</span></b></p>
 </div>
 
 ## ️ ℹ️ 简介
+
 NPUSim（全称 NPU Simulator）是一款面向算子开发场景的 SoC 级芯片仿真工具，用于分析运行在 AI 仿真器上的 AI 任务在各阶段的精度和性能数据（如指令执行情况等）。该工具有助于用户进行深度性能调优，使研发人员在无法获取或芯片资源紧缺的情况下，也能获得与真实芯片几乎一致的验证效果和性能反馈。
 
 ## ⚙️ 功能介绍
+
 该工具与板上运行保持二进制兼容（同一 kernel 可同时在仿真和 AI 处理器执行），主要用途如下：
 
 精度仿真：输出 bit 级精度结果，协助用户完成算子的精度验证。<br>
@@ -32,10 +37,12 @@ cd npu-simulator
 如需贡献，请先 fork 本仓库到个人账户，再从 fork 克隆并提交 PR，详见[贡献指南](#-贡献指南)。
 
 ## 🔍 目录结构
+
 关键目录结构如下：
 
 ```text
 ├── docs/                                          # 项目文档目录
+│   ├── en/                                        # 英文文档（快速入门、使用指南、典型案例等）
 │   └── zh/                                        # 中文文档（快速入门、使用指南、典型案例等）
 ├── npusim/                                        # NPUSim 核心源码主目录
 │   ├── core/                                      # 核心实现逻辑
@@ -60,7 +67,12 @@ cd npu-simulator
 ├── clear.sh                                       # 编译清理脚本
 ├── pyproject.toml                                 # 项目与代码质量工具配置
 ├── setup.py                                       # Python 包构建与安装配置
-└── README.md                                      # 项目说明文档
+├── CONTRIBUTING.md                                # 中文贡献指南
+├── CONTRIBUTING_en.md                             # 英文贡献指南
+├── SECURITY.md                                    # 中文安全声明
+├── SECURITY_en.md                                 # 英文安全声明
+├── README.md                                      # 项目中文说明文档
+└── README_en.md                                   # 项目英文说明文档
 ```
 
 ## 编译和安装
