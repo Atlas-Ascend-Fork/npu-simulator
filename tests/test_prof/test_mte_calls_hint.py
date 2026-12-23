@@ -27,7 +27,6 @@ def instruction(**changes):
         PC=256,
         CallStackId=None,
         InstrName="MOV_SRC_TO_DST_ALIGNv2",
-        InstrParams="",
         RelTime=0.8,
         ExecutionCount=64,
         ProcessedBytes=32,
@@ -38,9 +37,8 @@ def instruction(**changes):
         return connection.execute("SELECT " + ", ".join(f":{key} AS {key}" for key in values), values).fetchone()
 
 
-@pytest.mark.parametrize("params", ["", None, "Src: GM, Dst: UB", "unrelated display text"])
-def test_copy_hint_uses_dma_metrics_without_display_parameters(params):
-    hints = MTECallsHint().process({None: [instruction(InstrParams=params)]})
+def test_copy_hint_uses_dma_metrics_without_display_parameters():
+    hints = MTECallsHint().process({None: [instruction()]})
     assert len(hints) == 1
     assert hints[0].targets[0].pc == 256
     assert "Inefficient memory copying" in hints[0].hint_text

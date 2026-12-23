@@ -257,14 +257,11 @@ SELECT  SourceInstructions.SourceInstrAddr AS PC,
         LN(0.5 * SUM(ExecInstrTickEnd - ExecInstrTickStart) + 1)
             / LN(0.5 * (SELECT KernelInfoVal FROM KernelInfo WHERE KernelInfoAttr='instrs_time_sum') + 1) AS RelTime,
         COUNT(ExecutedInstructions.SourceInstrAddr) AS ExecutionCount,
-        ExecutedInstructions.ExecInstrParams AS InstrParams,
         SUM(ExecInstrTickEnd - ExecInstrTickStart) AS TickCount,
         SUM(UBBankConflicts.ReadConflicts
             + UBBankConflicts.WriteConflicts) AS UBBankConflicts,
         SUM(UbBankConflictsCross.ConflictCount) AS UBCrossInstructionBankConflicts,
         AVG(VectorUtilizations.VectorUtilization) AS VectorUtilization,
-        SUM(LiveRegisters.LiveGPRegisters) AS LiveGPRegisters,
-        SUM(LiveRegisters.LiveSharedRegisters) AS LiveSharedRegisters,
         AVG(DmaMovSimpleParams.SrcStride) AS DmaSrcStride,
         AVG(DmaMovSimpleParams.DstStride) AS DmaDstStride,
         AVG(DmaMovSimpleParams.BurstNumber) AS BurstNumber,
@@ -275,10 +272,6 @@ SELECT  SourceInstructions.SourceInstrAddr AS PC,
                      VectorUtilizations.ProcessedBytes,
                      SIMTLdStProcessedBytes.ProcessedBytes)) AS ProcessedBytes,
         ROUND(AVG(DmaMovProcessedBytes.MemoryTraffic), 2) AS MemoryTraffic,
-        VfSimtInvocations.ThreadDimX AS VfSimtTidX,
-        VfSimtInvocations.ThreadDimY AS VfSimtTidY,
-        VfSimtInvocations.ThreadDimZ AS VfSimtTidZ,
-        VfSimtInvocations.RegisterNum AS VfSimtRegNum,
         AVG(SIMTExecutionMasks.BranchEfficiency) AS BranchEfficiency,
         AVG(SIMTWarpOccupancy.WarpOccupancy) AS WarpOccupancy,
         ROUND(AVG(IPCAsmMetrics.ScalarIPC), 2) AS ScalarIPC,
@@ -314,14 +307,10 @@ LEFT JOIN DmaMovProcessedBytes
 ON DmaMovProcessedBytes.ExecInstrId=ExecutedInstructions.ExecInstrId
 LEFT JOIN DmaMovSimpleParams
 ON DmaMovSimpleParams.ExecInstrId=ExecutedInstructions.ExecInstrId
-LEFT JOIN LiveRegisters
-ON        LiveRegisters.ExecInstrId=ExecutedInstructions.ExecInstrId
 LEFT JOIN SIMTGmAccessMetrics
 ON        SIMTGmAccessMetrics.ExecInstrId=ExecutedInstructions.ExecInstrId
 LEFT JOIN SIMTLdStProcessedBytes
 ON        SIMTLdStProcessedBytes.ExecInstrId=ExecutedInstructions.ExecInstrId
-LEFT JOIN VfSimtInvocations
-       ON ExecutedInstructions.SourceInstrAddr=VfSimtInvocations.VfSimtAddr
 LEFT JOIN SIMTExecutionMasks
        ON ExecutedInstructions.ExecInstrId=SIMTExecutionMasks.ExecInstrId
        AND SIMTExecutionMasks.FullMask > 0
@@ -371,8 +360,6 @@ SELECT  DebugInfo.DebugInfoId AS DebugInfoId,
         AVG(SIMTGmAccessMetrics.CacheLineCount) AS CacheLineCount,
         AVG(SIMTGmAccessMetrics.CacheLineUtilization) AS CacheLineUtilization,
         AVG(SIMTGmAccessMetrics.MemAccessStride) AS MemAccessStride,
-        MAX(LiveRegisters.LiveGPRegisters) AS LiveGPRegisters,
-        MAX(LiveRegisters.LiveSharedRegisters) AS LiveSharedRegisters,
         AVG(COALESCE(DmaMovProcessedBytes.ProcessedBytes,
                      VectorUtilizations.ProcessedBytes,
                      SIMTLdStProcessedBytes.ProcessedBytes)) AS ProcessedBytes,
@@ -412,8 +399,6 @@ LEFT JOIN SIMTGmAccessMetrics
 ON        SIMTGmAccessMetrics.ExecInstrId=ExecutedInstructions.ExecInstrId
 LEFT JOIN SIMTLdStProcessedBytes
 ON        SIMTLdStProcessedBytes.ExecInstrId=ExecutedInstructions.ExecInstrId
-LEFT JOIN LiveRegisters
-ON        LiveRegisters.ExecInstrId=ExecutedInstructions.ExecInstrId
 LEFT JOIN SIMTExecutionMasks
 ON        ExecutedInstructions.ExecInstrId=SIMTExecutionMasks.ExecInstrId
 AND       SIMTExecutionMasks.FullMask > 0

@@ -164,11 +164,9 @@ underlying execution tables; filtering the already aggregated view is insufficie
 | `CacheLineCount` | AVG | AVG | Cache-line count, can be fractional after averaging |
 | `CacheLineUtilization` | AVG | AVG | Percent, already 0–100 |
 | `MemAccessStride` | AVG | AVG | SIMT stride in elements |
-| `LiveGPRegisters`, `LiveSharedRegisters` | **SUM** | **MAX** | Current view semantics; register counts, not occupancy |
 | `BranchEfficiency` | AVG over positive masks | Same | Percent, already 0–100 |
 | `WarpOccupancy` | AVG | AVG | Fraction; legacy HTML multiplied by 100 for percent display |
 | `ScalarIPC`, `ExecIPC`, `LdStIPC`, `BranchIPC` | AVG rounded to 2 decimals | Not columns of this view | Aggregate IPC from VF and VF_SIMT invocations in `IPCAsmMetrics` |
-| `VfSimtTidX/Y/Z`, `VfSimtRegNum` | Invocation metadata | Not columns of this view | Optional launch dimensions / allocated registers |
 | `Active`, `Stall`, `EmptyTicks`, `MemoryStall`, `ExecutionStall`, `QueueFullStall`, `SyncStall`, `InstrFetchStall`, `PipeActive` | SUM | SUM | Producer sampling/stall counters; not interchangeable with measured instruction duration |
 | `SIMDStallsJson` | `SIMDStallsByAddr.StallsJson` | `SIMDStallsByLine.StallsJson` | Serialized reason-to-value object; parse as JSON |
 
@@ -180,7 +178,7 @@ that address stream. Base collection includes `simt` automatically unless
 introduced.
 
 Both views also expose location columns. `AsmMetrics` additionally has
-`InstrName`, `InstrParams`, `Pipe` and `CallStackId`. `InstrName` is the stored
+`InstrName`, `Pipe` and `CallStackId`. `InstrName` is the stored
 instruction text, which can include operands; it is not always a bare mnemonic.
 Use `SourceInstructions` for encoding and section identity.
 
@@ -264,10 +262,9 @@ for operator duration or infer a core utilization from instruction count.
 - Generic sampling columns remain in the schema, but this branch's CLI exposes
   only the `hotspots` analysis mode. Their presence does not imply a supported
   sampling-mode run. `--simd-sampling` is a separate optional collection/analysis path.
-- Legacy VF SIMT metadata, live-register and warp-occupancy analyzers are
-  disabled pending helper-contract adaptation. Their tables/columns remain;
-  show unavailable data as unavailable. Other optional analyzers can also be
-  disabled or fail: inspect `AnalysisState` and actual data availability.
+- Warp occupancy uses recorded SIMT instruction timing and warp identifiers
+  from `ExtendParams`. Inspect `AnalysisState` and the available data before
+  displaying optional metrics.
 - Full source lines are available through `SourceLines` when
   the producer could read the file during report generation. Inline frame
   metadata remains limited to the existing instruction mappings.

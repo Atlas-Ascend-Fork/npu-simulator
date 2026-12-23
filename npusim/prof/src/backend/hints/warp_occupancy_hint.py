@@ -21,9 +21,8 @@ from npusim.prof.src.backend.hints.base.hint_base import IHint
 class WarpOccupancyHint(IHint):
     # Ported from biprof: fires on VF_SIMT instructions with low warp
     # occupancy (the share of available SIMT warps active in the block,
-    # 0-1). WarpOccupancy is computed by the Ascend950WarpOccupancyAnalyzer
-    # (requires --object-file) into SIMTWarpOccupancy and is exposed via
-    # the AsmMetrics view; it is NULL when not populated.
+    # 0-1). The analyzer computes SIMTWarpOccupancy from the recording.
+    # AsmMetrics exposes the value when assembly mappings are available.
 
     @staticmethod
     def get_name() -> str:

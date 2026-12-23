@@ -404,7 +404,6 @@ SELECT ExecutedInstructions.SourceInstrAddr AS Addr,
         ExecutedInstructions.ExecInstrTickStart AS Start,
         ExecutedInstructions.ExecInstrTickEnd AS End,
         ExecutedInstructions.ExecInstrName AS Name,
-        ExecutedInstructions.ExecInstrParams AS Params,
         ExecutedInstructions.ExtendParams AS ExtendParams,
         ExecutedInstructions.InstrTypeId AS TypeId,
         SourceInstructions.SourceInstrEncoding AS Encoding,
@@ -1372,7 +1371,6 @@ class InstrTraceBuilder(IBaseTraceBuilder):
         # Common instruction attributes
         instr_attrs = [
             ("instr_id", decompose_instr_id(instr["Id"])[0]),
-            ("arguments", instr["Params"]),
             ("encoding", instr["Encoding"]),
         ]
         if instr["Id"] in self.spr_data_map:

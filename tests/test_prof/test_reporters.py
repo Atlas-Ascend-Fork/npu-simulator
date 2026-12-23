@@ -52,7 +52,7 @@ def load2d_database(tmp_path, monkeypatch):
             CREATE TABLE ExecutedInstructions(
                 ExecInstrId INTEGER PRIMARY KEY, SourceInstrAddr INTEGER,
                 ExecInstrTickStart INTEGER, ExecInstrTickEnd INTEGER,
-                ExecInstrName TEXT, ExecInstrParams TEXT, InstrTypeId INTEGER,
+                ExecInstrName TEXT, InstrTypeId INTEGER,
                 ExecInstrCoreId INTEGER, CoreTypeId INTEGER, ExtendParams TEXT
             );
             CREATE TABLE UbBankConflictsCross(
@@ -77,7 +77,7 @@ def test_load2d_trace_preserves_independent_start_positions(load2d_database, bui
     m_start, k_start = starts
     params = json.dumps({"src_mem": "L1", "m_start_pos": m_start, "k_start_pos": k_start, "m_step": 2, "k_step": 3})
     load2d_database.execute(
-        "INSERT INTO ExecutedInstructions VALUES (1,4,10,20,?,?,?,?,?,?)", (instr_name, "", 3, 0, 1, params)
+        "INSERT INTO ExecutedInstructions VALUES (1,4,10,20,?,?,?,?,?)", (instr_name, 3, 0, 1, params)
     )
     load2d_database.execute("INSERT INTO SubQueueTypes VALUES (?,?)", (1, SubQueueType.EXEC.value))
     instr = load2d_database.execute("SELECT * FROM ExecutedInstructions").fetchone()
@@ -110,8 +110,8 @@ def test_fixp_preserves_recorded_ub_destination_mask(load2d_database, ub_mask, d
     if ub_mask is not None:
         params["dst_ub_mask"] = ub_mask
     load2d_database.execute(
-        "INSERT INTO ExecutedInstructions VALUES (1,4096,10,20,?,?,?,?,?,?)",
-        ("FIX_L0C_TO_DST", "", 3, 0, 1, json.dumps(params)),
+        "INSERT INTO ExecutedInstructions VALUES (1,4096,10,20,?,?,?,?,?)",
+        ("FIX_L0C_TO_DST", 3, 0, 1, json.dumps(params)),
     )
     mmad_params = {
         "m": 16,
@@ -121,8 +121,8 @@ def test_fixp_preserves_recorded_ub_destination_mask(load2d_database, ub_mask, d
         "core_type": "AIC",
     }
     load2d_database.execute(
-        "INSERT INTO ExecutedInstructions VALUES (2,4096,20,30,?,?,?,?,?,?)",
-        ("MMAD", "", 3, 0, 1, json.dumps(mmad_params)),
+        "INSERT INTO ExecutedInstructions VALUES (2,4096,20,30,?,?,?,?,?)",
+        ("MMAD", 3, 0, 1, json.dumps(mmad_params)),
     )
     load2d_database.execute("INSERT INTO Functions VALUES (4096, 256, 'kernel')")
     instr = load2d_database.execute("SELECT * FROM ExecutedInstructions WHERE ExecInstrId = 1").fetchone()

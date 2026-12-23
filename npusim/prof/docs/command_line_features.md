@@ -92,9 +92,8 @@ does not prove that the required events were collected.
 
 The `--call-stack` flag remains accepted through `BIPROF_OPTS`.
 
-Legacy VF SIMT metadata, live-register and warp-occupancy analyzers remain
-disabled pending helper-contract adaptation. SIMT address reads are not a
-live-register/occupancy analysis.
+Warp occupancy uses SIMT instruction timing and `warp_id` from `ExtendParams`;
+warp utilization also needs a recorded execution mask.
 
 `critical-path` is not enabled by default while its implementation is pending.
 `vf-report-json` is also explicit opt-in. Select either feature with

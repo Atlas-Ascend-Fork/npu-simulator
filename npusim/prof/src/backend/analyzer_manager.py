@@ -20,9 +20,6 @@ from npusim.prof.src.backend.database import database_handler
 from npusim.prof.src.backend.analyzers.base.analyzer_base import IAnalyzer
 from npusim.prof.src.backend.base.analyzer_manager_base import AnalyzerManagerBase
 from npusim.prof.src.common.biprof_context import biprof_ctx
-from npusim.prof.src.backend.analyzers.region_tracing_analyzer import (
-    RegionTracingAnalyzer,
-)
 from npusim.prof.src.backend.analyzers.roofline_analyzer import RooflineAnalyzer
 from npusim.prof.src.backend.analyzers.speed_of_light_analyzer import (
     SpeedOfLightAnalyzer,
@@ -85,13 +82,7 @@ from npusim.prof.src.backend.analyzers.david.simt_ld_st_analyzer import (
     Ascend950SIMTLdStAnalyzer,
 )
 from npusim.prof.src.backend.analyzers.arch_diagram_analyzer import ArchDiagramAnalyzer
-from npusim.prof.src.backend.analyzers.david.simt_region_tracing_analyzer import (
-    Ascend950SIMTRegionTracingAnalyzer,
-)
 from npusim.prof.src.backend.analyzers.call_stack_analyzer import CallStackAnalyzer
-from npusim.prof.src.backend.analyzers.david.simd_region_tracing_analyzer import (
-    Ascend950SIMDRegionTracingAnalyzer,
-)
 from npusim.prof.src.backend.analyzers.david.memory_heatmap_analyzer import (
     Ascend950MemoryHeatmapAnalyzer,
 )
@@ -104,6 +95,7 @@ from npusim.prof.src.backend.analyzers.david.vf_ipc_analyzer import (
 from npusim.prof.src.backend.analyzers.david.vf_simt_ipc_analyzer import (
     Ascend950VFSimtIPCAnalyzer,
 )
+from npusim.prof.src.backend.analyzers.david.warp_occupancy_analyzer import Ascend950WarpOccupancyAnalyzer
 from npusim.prof.src.backend.analyzers.david.scalar_ipc_analyzer import (
     Ascend950ScalarInstructionPerCycleAnalyzer,
 )
@@ -189,8 +181,7 @@ class AnalyzerManager(AnalyzerManagerBase):
             Ascend950FixStartTimeAnalyzer,
             InstrUnitsUsageAnalyzer,
             VectorUtilizationAnalyzer,
-            # VF SIMT metadata, live registers and warp occupancy are disabled
-            # until their legacy input parsing is adapted to the helper contract.
+            Ascend950WarpOccupancyAnalyzer,
             SPRInstrInfoAnalyzer,
             *([Ascend950BasicBlockAnalyzer] if biprof_ctx.object_file else []),
             Ascend950MaskAnalyzer,
@@ -212,9 +203,6 @@ class AnalyzerManager(AnalyzerManagerBase):
             Ascend950PipeDependencyFFTSAnalyzer,
             Ascend950SIMTLdStAnalyzer,
             ArchDiagramAnalyzer,
-            RegionTracingAnalyzer,
-            *([Ascend950SIMTRegionTracingAnalyzer] if biprof_ctx.object_file else []),
-            Ascend950SIMDRegionTracingAnalyzer,
             *([Ascend950VFIPCAnalyzer, Ascend950VFSimtIPCAnalyzer] if biprof_ctx.vec_ipc else []),
             Ascend950ScalarInstructionPerCycleAnalyzer,
             Ascend950UnitUtilizationAnalyzer,

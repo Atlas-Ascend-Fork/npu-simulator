@@ -14,14 +14,14 @@
 # limitations under the License.
 
 from dataclasses import dataclass, astuple
-from typing import List, Any, Dict, Tuple, Optional, Iterator
+from typing import List, Dict, Iterator, Tuple
 from collections import defaultdict
-import re
 import sqlite3
 
 from npusim.prof.src.backend.database import database_handler
 from npusim.prof.src.backend.analyzers.base.analyzer_base import IAnalyzer
 from npusim.prof.src.common.biprof_constants import MAX_SIMT_WARPS
+from npusim.prof.src.common.extend_params import ExtendParams
 
 
 @dataclass
@@ -46,33 +46,24 @@ class DatabaseManager:
         return database_handler.iter_rows(
             """
         SELECT ExecInstrId, ExecInstrName,
-               ExecInstrParams, ExecInstrTickStart, ExecInstrTickEnd,
-               ExecInstrCoreId
+               ExtendParams, ExecInstrTickStart,
+               ExecInstrTickEnd, ExecInstrCoreId, CoreTypeId
         FROM ExecutedInstructions
         WHERE ExecInstrCoreId=:core_id AND
-              ExecInstrName LIKE '%SIMT%'
-        ORDER BY ExecInstrTickStart
+              (ExecInstrName = 'VF_SIMT' OR ExecInstrName GLOB 'SIMT_*')
+        ORDER BY CoreTypeId, ExecInstrTickStart,
+                 (ExecInstrName = 'VF_SIMT') DESC, ExecInstrId
         """,
             {"core_id": core_id},
         )
-
-    @staticmethod
-    def get_exec_mask_bin(instr_id: int) -> str:
-        mask = database_handler.execute(
-            """
-        SELECT ExecutionMask
-        FROM SIMTExecutionMasks
-        WHERE ExecInstrId=:instr_id
-        """,
-            {"instr_id": instr_id},
-        ).fetchone()["ExecutionMask"]
-        return bin(mask)
 
     @staticmethod
     def insert_kernel_metrics(
         warp_occupancy_metrics: List[WarpOccupancyMetric],
         warp_utilization_metrics: List[WarpUtilizationMetric],
     ) -> None:
+        database_handler.execute("DELETE FROM SIMTWarpOccupancy")
+        database_handler.execute("DELETE FROM SIMTWarpUtilization")
         database_handler.executemany(
             """
         INSERT INTO
@@ -107,11 +98,9 @@ class DatabaseManager:
 class Ascend950WarpOccupancyAnalyzer(IAnalyzer):
     # Warp occupancy = fraction of available SIMT warps that are active
     # within a VF_SIMT block. For each block, we:
-    # 1. Group inner SIMT instructions by warp_id (extracted from params).
-    # 2. Per warp: compute utilization from execution mask (set bits / 32).
+    # 1. Group inner SIMT instructions by recorded warp_id.
+    # 2. Per warp: compute utilization from the first available execution mask.
     # 3. Occupancy = min(sum(warp_durations) / block_duration / MAX_WARPS, 1.0)
-    WARP_ID_PAT = re.compile(r"\[warpId:\s*(?P<warp_id>[0-9]+)\]")
-
     def __init__(self) -> None:
         super().__init__()
         self._warp_occupancy_metrics: List[WarpOccupancyMetric] = []
@@ -121,88 +110,70 @@ class Ascend950WarpOccupancyAnalyzer(IAnalyzer):
     def get_name() -> str:
         return "ascend950_warp_occupancy"
 
-    def get_warp_instrs(self, simt_instrs: List[sqlite3.Row]) -> Dict[int, List[sqlite3.Row]]:
-        res = defaultdict(list)
-        for instr in simt_instrs:
-            params = instr["ExecInstrParams"]
-            if params is None:
-                continue
-            match = self.WARP_ID_PAT.search(params)
-            # Some instructions may not have warpId now
-            if not match:
-                continue
-            warp_id = int(match["warp_id"])
-            res[warp_id].append(instr)
-        return res
-
-    @staticmethod
-    def compute_block_duration(simt_instrs: List[sqlite3.Row]) -> Any:
-        assert len(simt_instrs) != 0
-        start_time = simt_instrs[0]["ExecInstrTickStart"]  # sorted
-        end_time = max(simt_instrs, key=lambda x: x["ExecInstrTickEnd"])["ExecInstrTickEnd"]
-        return end_time - start_time
-
-    def compute_warp_metrics(
-        self,
-        warp_instrs: Dict[int, List[sqlite3.Row]],
-        ids: Tuple[int, int, int],
-        total_block_duration: int,
-    ):
-        vf_simt_id, block_id, core_id = ids
-        sum = 0.0
-        for warp_id, instrs in warp_instrs.items():
-            assert len(instrs) != 0
-            instr_id = warp_instrs[warp_id][0]["ExecInstrId"]
-            exec_mask_bin = DatabaseManager.get_exec_mask_bin(instr_id)
-            warp_utilization = exec_mask_bin.count("1") / 32
-            warp_start = instrs[0]["ExecInstrTickStart"]  # sorted
-            warp_end = max(instrs, key=lambda x: int(x["ExecInstrTickEnd"]))["ExecInstrTickEnd"]
-            warp_dur = warp_end - warp_start
-            self._warp_utilization_metrics.append(
-                WarpUtilizationMetric(block_id, warp_id, warp_start, warp_dur, warp_utilization, core_id)
-            )
-            sum += warp_dur
-        warp_occupancy = min(sum / total_block_duration / MAX_SIMT_WARPS, 1.0)
-        self._warp_occupancy_metrics.append(WarpOccupancyMetric(vf_simt_id, warp_occupancy))
-
     def process_single_block(
         self,
         vf_simt: sqlite3.Row,
         simt_block: List[sqlite3.Row],
         block_id: int,
     ) -> None:
-        vf_simt_id = vf_simt["ExecInstrId"]
-        core_id = vf_simt["ExecInstrCoreId"]
-        warp_instrs = self.get_warp_instrs(simt_block)
+        if not simt_block:
+            return
+        block_start = simt_block[0]["ExecInstrTickStart"]
+        block_end = max(instr["ExecInstrTickEnd"] for instr in simt_block)
+        if block_end <= block_start:
+            return
 
-        total_block_duration = self.compute_block_duration(simt_block)
-        self.compute_warp_metrics(warp_instrs, (vf_simt_id, block_id, core_id), total_block_duration)
+        warp_instrs: Dict[int, List[Tuple[sqlite3.Row, ExtendParams]]] = defaultdict(list)
+        for instr in simt_block:
+            params = ExtendParams.parse(instr["ExtendParams"])
+            warp_id = params.simt_identity().get("warp_id")
+            if warp_id is not None:
+                warp_instrs[warp_id].append((instr, params))
+        if not warp_instrs:
+            return
+
+        warp_ticks = 0
+        for warp_id, instrs in warp_instrs.items():
+            warp_start = instrs[0][0]["ExecInstrTickStart"]
+            warp_end = max(instr["ExecInstrTickEnd"] for instr, _ in instrs)
+            duration = warp_end - warp_start
+            warp_ticks += duration
+            for _, params in instrs:
+                mask = params.exec_mask
+                if type(mask) is int and 0 <= mask <= 0xFFFFFFFF:
+                    utilization = bin(mask).count("1") / 32
+                    self._warp_utilization_metrics.append(
+                        WarpUtilizationMetric(
+                            block_id, warp_id, warp_start, duration, utilization, vf_simt["ExecInstrCoreId"]
+                        )
+                    )
+                    break
+        occupancy = min(warp_ticks / (block_end - block_start) / MAX_SIMT_WARPS, 1.0)
+        self._warp_occupancy_metrics.append(WarpOccupancyMetric(vf_simt["ExecInstrId"], occupancy))
 
     def process(self) -> None:
-        active_cores = IAnalyzer.get_active_cores()
-
+        self.cleanup()
         block_id: int = -1
-        for core_id in active_cores:
-            vf_simt: Optional[sqlite3.Row] = None
+        for core_id in self.get_active_cores():
+            vf_simt = None
             simt_block: List[sqlite3.Row] = []
 
             for instr in DatabaseManager.iter_instrs(core_id):
-                # Processing VF_SIMT instr
+                if vf_simt is not None and (
+                    instr["CoreTypeId"] != vf_simt["CoreTypeId"] or instr["ExecInstrName"] == "VF_SIMT"
+                ):
+                    block_id += 1
+                    self.process_single_block(vf_simt, simt_block, block_id)
+                    simt_block.clear()
+                    vf_simt = None
                 if instr["ExecInstrName"] == "VF_SIMT":
-                    if vf_simt:
-                        block_id += 1
-                        self.process_single_block(vf_simt, simt_block, block_id)
-                        simt_block.clear()
                     vf_simt = instr
-                    continue
-                # Processing VF_SIMT inner instrs
-                simt_block.append(instr)
+                elif vf_simt is not None and instr["ExecInstrTickEnd"] <= vf_simt["ExecInstrTickEnd"]:
+                    simt_block.append(instr)
 
-            # Processing VF_SIMT inner instrs end
-            if simt_block and vf_simt:
+            if vf_simt is not None:
                 block_id += 1
                 self.process_single_block(vf_simt, simt_block, block_id)
-                simt_block.clear()
 
         DatabaseManager.insert_kernel_metrics(self._warp_occupancy_metrics, self._warp_utilization_metrics)
 

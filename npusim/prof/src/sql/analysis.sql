@@ -35,7 +35,6 @@ DROP TABLE IF EXISTS MemoryUtilizationStates;
 DROP TABLE IF EXISTS MemoryHeatmapLayout;
 DROP TABLE IF EXISTS MemoryHeatmapCells;
 DROP VIEW IF EXISTS MemoryUtilizationHitMapData;
-DROP TABLE IF EXISTS LiveRegisters;
 DROP TABLE IF EXISTS JumpsDescription;
 DROP TABLE IF EXISTS VfSimtInvocations;
 DROP TABLE IF EXISTS ExecutionMasks;
@@ -265,15 +264,6 @@ CREATE TABLE UBBankConflicts(
         REFERENCES ExecutedInstructions (ExecInstrId)
 );
 
-CREATE TABLE LiveRegisters(
-    LiveRegisterId INTEGER PRIMARY KEY AUTOINCREMENT,
-    ExecInstrId INTEGER NOT NULL,
-    LiveGPRegisters INTEGER NOT NULL,
-    LiveSharedRegisters INTEGER NOT NULL,
-    FOREIGN KEY (ExecInstrId)
-        REFERENCES ExecutedInstructions (ExecInstrId)
-);
-
 CREATE TABLE JumpsDescription(
     Src INTEGER NOT NULL,
     Dst INTEGER NOT NULL
@@ -284,16 +274,6 @@ CREATE TABLE BasicBlocksRelations(
     EndBlockId INTEGER NOT NULL,
     FOREIGN KEY (StartBlockId) REFERENCES BasicBlocks (SourceInstrAddr),
     FOREIGN KEY (EndBlockId) REFERENCES BasicBlocks (SourceInstrAddr)
-);
-
-CREATE TABLE VfSimtInvocations(
-    VfSimtAddr INTEGER PRIMARY KEY,
-    KernelAddr INTEGER NOT NULL,
-    ThreadDimX INTEGER NOT NULL,
-    ThreadDimY INTEGER NOT NULL,
-    ThreadDimZ INTEGER NOT NULL,
-    RegisterNum INTEGER NOT NULL,
-    CodeSizeBytes INTEGER NOT NULL
 );
 
 CREATE TABLE ExecutionMasks(
