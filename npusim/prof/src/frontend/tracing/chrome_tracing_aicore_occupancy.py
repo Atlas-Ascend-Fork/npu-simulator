@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Set
 from npusim.prof.src.common.utils import get_tick_to_us_coeff
 from npusim.prof.src.backend.database import database_handler
 from npusim.prof.src.frontend.tracing.chrome_tracing_default import (
+    CHROME_COLOR_GREY,
     CHROME_COLOR_RAIL_RESPONSE,
     CHROME_COLOR_RUNNING,
     CHROME_COLOR_CQ_BUILD_ATTEMPT_PASSED,
@@ -30,6 +31,20 @@ from npusim.prof.src.frontend.tracing.chrome_tracing_default import (
     MetaEvent,
 )
 from npusim.prof.src.common.stage_reporter import StageReporter
+
+
+_OCCUPANCY_SQL = """
+SELECT CoreId, AiCoreOccupancy.CoreTypeId, CoreTypeName, TickStart, TickEnd
+FROM AiCoreOccupancy
+LEFT JOIN CoreTypes
+ON AiCoreOccupancy.CoreTypeId = CoreTypes.CoreTypeId
+"""
+
+_CORE_COLORS = {
+    "AIC": CHROME_COLOR_RAIL_RESPONSE,
+    "AIV0": CHROME_COLOR_RUNNING,
+    "AIV1": CHROME_COLOR_CQ_BUILD_ATTEMPT_PASSED,
+}
 
 
 @dataclass
@@ -53,19 +68,12 @@ class DatabaseManager:
     @staticmethod
     def get_occupancy_events() -> List[Any]:
         events: List[Any] = []
-        items = database_handler.execute(
-            """
-            SELECT CoreId, AiCoreOccupancy.CoreTypeId, CoreTypeName, TickStart, TickEnd
-            FROM AiCoreOccupancy
-            LEFT JOIN CoreTypes
-            ON AiCoreOccupancy.CoreTypeId = CoreTypes.CoreTypeId
-            """
-        ).fetchall()
+        items = database_handler.execute(_OCCUPANCY_SQL).fetchall()
+        if not items:
+            return events
         freq_coeff = get_tick_to_us_coeff()
 
-        start = min(items, key=lambda item: item["TickStart"])["TickStart"]
-        end = max(items, key=lambda item: item["TickEnd"])["TickEnd"]
-        total_duration_ticks = end - start
+        total_duration_ticks = max(item["TickEnd"] for item in items) - min(item["TickStart"] for item in items)
 
         seen_pids: Set[int] = set()
         seen_tids: Dict[int, Set[int]] = defaultdict(set)
@@ -74,15 +82,8 @@ class DatabaseManager:
             pid = int(item["CoreId"])
             tid = int(item["CoreTypeId"])
             duration_ticks = item["TickEnd"] - item["TickStart"]
-            util_value = duration_ticks / total_duration_ticks * 100
-            cname = None
-
-            if item["CoreTypeName"] == "AIV0":
-                cname = CHROME_COLOR_RUNNING  # dark green
-            elif item["CoreTypeName"] == "AIV1":
-                cname = CHROME_COLOR_CQ_BUILD_ATTEMPT_PASSED  # green
-            else:  # item["CoreTypeName"] == "AIC"
-                cname = CHROME_COLOR_RAIL_RESPONSE  # blue
+            util_value = duration_ticks / total_duration_ticks * 100 if total_duration_ticks > 0 else 0.0
+            cname = _CORE_COLORS.get(item["CoreTypeName"], CHROME_COLOR_GREY)
 
             if pid not in seen_pids:
                 events.append(
