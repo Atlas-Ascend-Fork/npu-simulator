@@ -63,6 +63,8 @@ def scalar_ipc_overall() -> Optional[str]:
         if not ipc_per_subcore:
             return None
         ipc_per_core.append(sum(ipc_per_subcore) / len(ipc_per_subcore))
+    if not ipc_per_core:
+        return None
     ipc = round(sum(ipc_per_core) / len(ipc_per_core), 2)
     # Legacy stored it in AnalysisSummary.MetricValue VARCHAR (TEXT affinity).
     return database_handler.execute("SELECT CAST(? AS TEXT)", (ipc,)).fetchone()[0]
