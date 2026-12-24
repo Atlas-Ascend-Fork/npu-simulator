@@ -90,6 +90,8 @@ class SummaryReporter:
 
         kernel_duration_per_core = {row[0]: row[1] for row in cursor}
         durations = list(kernel_duration_per_core.values())
+        if not durations:
+            return None
         max_dur = max(durations)
         min_dur = min(durations)
         ratio = round(max_dur / min_dur, 4) if min_dur else None
@@ -511,7 +513,7 @@ class SummaryReporter:
     def get_summary(self) -> Dict[str, Any]:
         summary: Dict[str, Any] = {}
         summary["kernel_info"] = self.get_kernel_summary_info()
-        summary["pipe_utilization"] = self.get_pipe_utilization(summary["kernel_info"]["ai_core_active"])
+        summary["pipe_utilization"] = self.get_pipe_utilization(summary["kernel_info"].get("ai_core_active", 0))
         summary["top_level_diagnosis"] = self.get_top_level_diagnosis(
             summary["pipe_utilization"]["pipeline_util_summary"]
         )
