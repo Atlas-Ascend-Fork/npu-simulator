@@ -27,6 +27,8 @@ from npusim.prof.src.common.biprof_context import biprof_ctx
 import os
 import json
 
+_VF_FUNC_NAME_RE = re.compile(r"<(?P<name>[^<>]+)>")
+
 
 class IncorrectStackNode(Exception):
     pass
@@ -325,7 +327,7 @@ class CallStackAnalyzer(IAnalyzer):
             for instr in instrs:
                 if not instr.name.startswith("VF"):
                     continue
-                match = re.search(r"<(?P<name>.*)>", instr.name)
+                match = _VF_FUNC_NAME_RE.search(instr.name)
                 if match is None:
                     continue
                 cf_name = match.group("name")
