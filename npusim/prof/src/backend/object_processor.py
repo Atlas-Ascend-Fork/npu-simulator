@@ -39,8 +39,6 @@ class ObjectProcessor:
         if self._elf_functions is None:
             self._elf_functions = self.object_reader.read_functions_info(self._obj_file_name)
         functions = list(self._elf_functions)
-        hidumper_funcs = self.object_reader.read_hidumper_detected_functions_info(self._obj_file_name)
-        functions.extend(hidumper_funcs)
         # Stores kernel_name -> addr
         stripped_kernel_names: Dict[str, int] = {}
 

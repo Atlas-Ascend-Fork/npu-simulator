@@ -23,10 +23,9 @@ from dataclasses import dataclass, field
 
 from npusim.prof.src.common.biprof_constants import NOT_AVAILABLE, UNKNOWN
 from npusim.prof.src.common.biprof_enum import ArchName, InstrQueueType
-from npusim.prof.src.common.utils import Tool, get_hidumper_path
+from npusim.prof.src.common.utils import Tool
 from npusim.prof.src.common.stage_reporter import StageReporter
 from npusim.prof.src.common.biprof_context import biprof_ctx
-from npusim.prof.src.backend.temp_file_storage import tfs
 
 
 @dataclass(frozen=True)
@@ -91,14 +90,6 @@ class ProcessedObjData:
     basic_blocks: List[BasicBlock] = field(default_factory=list)
 
 
-@dataclass
-class FuncPosition:
-    start_instr: int  # inclusive
-    end_instr: int  # not inclusive
-    start_bb: int  # inclusive
-    end_bb: int  # not inclusive
-
-
 # A simple dict
 # (section_id, instr_addr) -> debug_info_id (or None)
 InstructionsToDebugMapping = Dict[Tuple[int, int], Optional[int]]
@@ -141,14 +132,6 @@ class ObjdumpPatterns:
     text_section_4bytes_pattern = re.compile(r" ([0-9a-fA-F]{8})")
 
 
-class HidumperPatterns:
-    section_pattern = ObjdumpPatterns.section_pattern
-    function_pattern = re.compile(r"^(?P<addr>[0-9a-fA-F]+)\s*(?P<function_name>[a-zA-Z0-9_$.]+):$")
-    basic_block_pattern = re.compile(r"^\s*bb(?P<number>[0-9]+)@(?P<addr>[0-9a-f]+):$")
-    instruction_pattern = ObjdumpPatterns.instruction_pattern
-    vf_function_pattern = re.compile(r"<(?P<vf_func_name>[a-zA-Z0-9_$.]+)")
-
-
 class ElfObjectReader:
     TABS_PAT = re.compile(r"\t+")
     TAGS_PAT = re.compile(r"<[^>]*>")
@@ -166,19 +149,6 @@ class ElfObjectReader:
     @staticmethod
     def _clean_function_name(function_name: str) -> str:
         return re.sub(r"(\.\d+|\$local)*$", "", function_name)
-
-    @staticmethod
-    def _extract_func_name(instr_text: str) -> str:
-        func_match = HidumperPatterns.vf_function_pattern.search(instr_text)
-        if func_match:
-            return func_match["vf_func_name"]
-        return ""
-
-    @staticmethod
-    def _get_hidumper_arch(arch: ArchName) -> str:
-        if arch == ArchName.V100:
-            return ArchName.V100.value
-        raise RuntimeError("Unsupported architecture to use hidumper.")
 
     @classmethod
     def _read_objdump_lines(
@@ -200,6 +170,21 @@ class ElfObjectReader:
         instrs_to_debug_mapping: InstructionsToDebugMapping = {}
 
         cur_qtype_value: Optional[int] = None
+
+        def add_instruction(instr_addr: int, instr_encoding: str, instr_text: str) -> None:
+            section_id = len(sections) - 1
+            debug_info_id = len(debug_info) - 1 if debug_info else None
+            instructions.append(
+                Instruction(
+                    section_id,
+                    instr_addr,
+                    instr_encoding,
+                    instr_text,
+                    debug_info_id,
+                    cur_qtype_value,
+                )
+            )
+            instrs_to_debug_mapping[(section_id, instr_addr)] = debug_info_id
 
         for line in objdump_lines:
             # Section name
@@ -246,62 +231,24 @@ class ElfObjectReader:
             match = ObjdumpPatterns.unknown_pattern.fullmatch(line)
             if match:
                 assert sections, "Unknown assembly instruction belongs to unknown section!"
-                instr_addr = int(match["addr"], base=16)
-                instr_encoding = match["encoding"]
-                instr_text = UNKNOWN
-                section_id = len(sections) - 1
-                debug_info_id = len(debug_info) - 1 if len(debug_info) > 0 else None
-                instr = Instruction(
-                    section_id,
-                    instr_addr,
-                    instr_encoding,
-                    instr_text,
-                    debug_info_id,
-                    cur_qtype_value,
-                )
-                instructions.append(instr)
-                instrs_to_debug_mapping[(section_id, instr_addr)] = debug_info_id
+                add_instruction(int(match["addr"], base=16), match["encoding"], UNKNOWN)
                 continue
             # Not available instruction pattern
             # (some known but hidden instruction)
             match = ObjdumpPatterns.not_available_pattern.fullmatch(line)
             if match:
                 assert sections, "Not available assembly instruction belongs to unknown section!"
-                instr_addr = int(match["addr"], base=16)
-                instr_encoding = NOT_AVAILABLE
-                instr_text = NOT_AVAILABLE
-                section_id = len(sections) - 1
-                debug_info_id = len(debug_info) - 1 if len(debug_info) > 0 else None
-                instr = Instruction(
-                    section_id,
-                    instr_addr,
-                    instr_encoding,
-                    instr_text,
-                    debug_info_id,
-                    cur_qtype_value,
-                )
-                instructions.append(instr)
-                instrs_to_debug_mapping[(section_id, instr_addr)] = debug_info_id
+                add_instruction(int(match["addr"], base=16), NOT_AVAILABLE, NOT_AVAILABLE)
                 continue
             # Source instruction
             match = ObjdumpPatterns.instruction_pattern.fullmatch(line)
             if match:
                 assert sections, "Assembly instruction belongs to unknown section!"
-                instr_addr = int(match["addr"], base=16)
-                instr_encoding = match["encoding"]
-                instr_text = cls._clean_instruction_text(match["text"])
-                section_id = len(sections) - 1
-                debug_info_id = len(debug_info) - 1 if len(debug_info) > 0 else None
-                instr = Instruction(
-                    section_id,
-                    instr_addr,
-                    instr_encoding,
-                    instr_text,
-                    debug_info_id,
-                    cur_qtype_value,
+                add_instruction(
+                    int(match["addr"], base=16),
+                    match["encoding"],
+                    cls._clean_instruction_text(match["text"]),
                 )
-                instructions.append(instr)
-                instrs_to_debug_mapping[(section_id, instr_addr)] = debug_info_id
                 continue
         _read_objdump_lines = (
             sections,
@@ -312,159 +259,6 @@ class ElfObjectReader:
             instrs_to_debug_mapping,
         )
         return _read_objdump_lines
-
-    @classmethod
-    def _read_hidumper_lines(
-        cls,
-        hidumper_lines: List[str],
-        instrs_to_debug_mapping: InstructionsToDebugMapping,
-        kernel_name: str,
-    ) -> Tuple[List[Instruction], List[BasicBlock]]:
-        sections: List[Section] = []
-        instructions: List[Instruction] = []
-        basic_blocks: List[BasicBlock] = []
-        cur_qtype_value: Optional[int] = None
-        current_func: str = ""
-        func_positions: Dict[str, FuncPosition] = {}
-        used_funcs: Set[str] = set()
-        kernel_names = [kernel_name, kernel_name + "_mix_aic", kernel_name + "_mix_aiv"]
-        prev_bb_start_pos = 0
-        for line in hidumper_lines:
-            # Section name
-            match = HidumperPatterns.section_pattern.fullmatch(line)
-            if match:
-                sections.append(Section(match["section_name"]))
-                continue
-            # Function name (global (kernel) or some other function's name)
-            match = HidumperPatterns.function_pattern.fullmatch(line)
-            if match:
-                function_name = match["function_name"]
-                if function_name in kernel_names:
-                    used_funcs.add(function_name)
-                cur_qtype_value = cls.get_function_type_by_name(function_name)
-                if current_func != function_name:
-                    if current_func:
-                        func_positions[current_func].end_instr = len(instructions)
-                        func_positions[current_func].end_bb = len(basic_blocks)
-                    current_func = function_name
-                    func_positions[current_func] = FuncPosition(len(instructions), -1, len(basic_blocks), -1)
-                continue
-            # Basic block number
-            match = HidumperPatterns.basic_block_pattern.fullmatch(line)
-            if match:
-                assert sections, "Basic block belongs to unknown section!"
-                if instructions:
-                    basic_blocks[-1] = BasicBlock(
-                        basic_blocks[-1].addr,
-                        len(instructions) - prev_bb_start_pos,
-                        basic_blocks[-1].name,
-                    )
-                    prev_bb_start_pos = len(instructions)
-                basic_blocks.append(BasicBlock(int(match["addr"], base=16), 0, f"Basic Block {match['number']}"))
-                continue
-            # Source instruction
-            match = HidumperPatterns.instruction_pattern.fullmatch(line)
-            if match:
-                assert sections, "Assembly instruction belongs to unknown section!"
-                instr_addr = int(match["addr"], base=16)
-                instr_encoding = match["encoding"]
-                instr_text = cls._clean_instruction_text(match["text"])
-                if instr_text.startswith("VF") and current_func in kernel_names:
-                    func_name = cls._extract_func_name(match["text"])
-                    instr_text += f" <{func_name}>"
-                    used_funcs.add(func_name)
-                section_id = len(sections) - 1
-                debug_info_id = instrs_to_debug_mapping.get((section_id, instr_addr), None)
-                instr = Instruction(
-                    section_id,
-                    instr_addr,
-                    instr_encoding,
-                    instr_text,
-                    debug_info_id,
-                    cur_qtype_value,
-                )
-                instructions.append(instr)
-                instrs_to_debug_mapping[(section_id, instr_addr)] = debug_info_id
-                continue
-        assert current_func, "No functions detected. Input file may be incomplete or corrupted."
-        if func_positions[current_func].end_instr == -1:
-            func_positions[current_func].end_instr = len(instructions)
-            func_positions[current_func].end_bb = len(basic_blocks)
-        basic_blocks[-1] = BasicBlock(
-            basic_blocks[-1].addr,
-            len(instructions) - prev_bb_start_pos,
-            basic_blocks[-1].name,
-        )
-        res_instructions = []
-        res_basic_blocks = []
-        for func in used_funcs:
-            assert func in func_positions, f"Function {func} instructions not found"
-            res_instructions += instructions[func_positions[func].start_instr : func_positions[func].end_instr]
-            res_basic_blocks += basic_blocks[func_positions[func].start_bb : func_positions[func].end_bb]
-        return res_instructions, res_basic_blocks
-
-    @classmethod
-    def _process_obj_default(cls, objdump_lines: List[str]) -> ProcessedObjData:
-        sections, source_files, source_lines, instructions, debug_info, _ = cls._read_objdump_lines(objdump_lines)
-
-        return ProcessedObjData(
-            sections=sections,
-            source_files=source_files,
-            source_lines=source_lines,
-            instructions=instructions,
-            debug_info=debug_info,
-            basic_blocks=[],
-        )
-
-    @classmethod
-    def _process_obj_combined(
-        cls, objdump_lines: List[str], hidumper_lines: List[str], kernel_name: str
-    ) -> ProcessedObjData:
-        sections, source_files, source_lines, _, debug_info, instrs_to_debug_mapping = cls._read_objdump_lines(
-            objdump_lines
-        )
-        instructions, basic_blocks = cls._read_hidumper_lines(hidumper_lines, instrs_to_debug_mapping, kernel_name)
-
-        return ProcessedObjData(
-            sections=sections,
-            source_files=source_files,
-            source_lines=source_lines,
-            instructions=instructions,
-            debug_info=debug_info,
-            basic_blocks=basic_blocks,
-        )
-
-    # Uses hidumper the first time; returns cached hidumper output then
-    def _use_hidumper_cached(self, hidumper_path: str, obj_path: str) -> List[str]:
-        lines: List[str] = []
-
-        cache_key = repr((obj_path, biprof_ctx.kernel_name, biprof_ctx.force_disassembly))
-        with tfs.open_auto("hidumper_output", key=cache_key) as f:
-            # No cached output: write
-            if "w" in f.mode:
-                hidumper = Tool(hidumper_path)
-                cmd = [
-                    "-d",
-                    "full",
-                    "-a",
-                    self._get_hidumper_arch(self.arch),
-                    "-i",
-                    obj_path,
-                ]
-                if biprof_ctx.kernel_name:
-                    cmd.extend(["--kernel-name", str(biprof_ctx.kernel_name)])
-                if biprof_ctx.force_disassembly:
-                    cmd.append("--no-verify")
-                res = hidumper.run(cmd, self.workspace, capture_output=True)
-                res.check_returncode()
-                lines = res.stdout.splitlines()
-                f.write(res.stdout)
-                log.debug(f"hidumper output cached as {f.name}")
-            # Output was cached: just read it
-            else:
-                lines = f.read().split("\n")
-                log.debug("hidumper output was retrieved from cache file.")
-        return lines
 
     @staticmethod
     def _should_read_function(is_global: bool, is_other: bool, read_kernels: bool, read_other: bool) -> bool:
@@ -504,43 +298,6 @@ class ElfObjectReader:
                     functions_info.append(function_info)
         self._local_aliases[obj_path] = aliases
         return functions_info
-
-    # Uses hidumper
-    # Returns an empty array if hidumper is not available
-    def read_hidumper_detected_functions_info(self, obj_path: str) -> List[FunctionInfo]:
-        functions: List[FunctionInfo] = []
-
-        hidumper_path = get_hidumper_path()
-        if not hidumper_path:
-            return functions
-        lines = self._use_hidumper_cached(hidumper_path, obj_path)
-
-        last_instr_addr = 0
-        last_instr_size = 0
-        for line in lines:
-            match = HidumperPatterns.instruction_pattern.fullmatch(line)
-            if match:
-                last_instr_addr = int(match["addr"], 16)
-                last_instr_size = int(len(match["encoding"]) / 2)
-            match = HidumperPatterns.function_pattern.fullmatch(line)
-            if match:
-                name = match["function_name"]
-                addr = int(match["addr"], 16)
-                if functions:
-                    functions[-1] = FunctionInfo(
-                        functions[-1].addr,
-                        last_instr_addr + last_instr_size - functions[-1].addr,
-                        functions[-1].name,
-                        False,
-                    )
-                functions.append(FunctionInfo(addr, -1, name, False))
-        functions[-1] = FunctionInfo(
-            functions[-1].addr,
-            last_instr_addr + last_instr_size - functions[-1].addr,
-            functions[-1].name,
-            False,
-        )
-        return [func for func in functions if "hidumper_autodetected" in func.name]
 
     # Recognizes function type by its name.
     # Returns:
@@ -599,55 +356,34 @@ class ElfObjectReader:
 
         return bytes
 
-    # Uses llvm-objdump by default (if hidumper_path is not specified)
-    def read_as_text(
-        self, obj_path: str, hidumper_path: Optional[str] = None, additional_symbols: Optional[List[str]] = None
-    ) -> List[str]:
-        if hidumper_path:
-            lines = self._use_hidumper_cached(hidumper_path, obj_path)
-        else:
-            objdump = Tool("llvm-objdump")
-            cmd = ["-d", "--source", "--line-numbers"]
-            if biprof_ctx.kernel_name:
-                kernel_name = str(biprof_ctx.kernel_name)
-                symbols = [kernel_name, kernel_name + "_mix_aic", kernel_name + "_mix_aiv"]
-                # VF/SIMT bodies are separate symbols, not recursively emitted
-                # by objdump when only the kernel entry is selected.
-                symbols.extend(additional_symbols or [])
-                if obj_path not in self._local_aliases:
-                    self.read_functions_info(obj_path)
-                # Some compiler versions print only a non-function $local
-                # alias at the kernel's address. Selecting the global name
-                # alone then silently omits the scalar entry body.
-                symbols.extend(
-                    name + "$local" for name in list(symbols) if name + "$local" in self._local_aliases[obj_path]
-                )
-                cmd.extend("--disassemble-symbols=" + name for name in dict.fromkeys(symbols))
-            cmd.append(obj_path)
-            res = objdump.run(cmd, self.workspace, capture_output=True)
-            res.check_returncode()
-            lines = res.stdout.splitlines()
-        return lines
+    # Uses llvm-objdump
+    def read_as_text(self, obj_path: str, additional_symbols: Optional[List[str]] = None) -> List[str]:
+        objdump = Tool("llvm-objdump")
+        cmd = ["-d", "--source", "--line-numbers"]
+        if biprof_ctx.kernel_name:
+            kernel_name = str(biprof_ctx.kernel_name)
+            symbols = [kernel_name, kernel_name + "_mix_aic", kernel_name + "_mix_aiv"]
+            # VF/SIMT bodies are separate symbols, not recursively emitted
+            # by objdump when only the kernel entry is selected.
+            symbols.extend(additional_symbols or [])
+            if obj_path not in self._local_aliases:
+                self.read_functions_info(obj_path)
+            # Some compiler versions print only a non-function $local
+            # alias at the kernel's address. Selecting the global name
+            # alone then silently omits the scalar entry body.
+            symbols.extend(
+                name + "$local" for name in list(symbols) if name + "$local" in self._local_aliases[obj_path]
+            )
+            cmd.extend("--disassemble-symbols=" + name for name in dict.fromkeys(symbols))
+        cmd.append(obj_path)
+        res = objdump.run(cmd, self.workspace, capture_output=True)
+        res.check_returncode()
+        return res.stdout.splitlines()
 
     def read(self, obj_path: str, kernel_name: str, additional_symbols: Optional[List[str]] = None) -> ProcessedObjData:
-        hidumper_path = get_hidumper_path()
-        hidumper_lines, objdump_lines = None, None
-        # Case 1: hidumper is available
-        if hidumper_path:
-            with StageReporter("Disassemble the kernel"):
-                hidumper_lines = self.read_as_text(obj_path, hidumper_path)
-                assert hidumper_lines, "Disassembly info is not found"
-            with StageReporter("Retrieve source line mapping"):
-                objdump_lines = self.read_as_text(obj_path, hidumper_path=None, additional_symbols=additional_symbols)
-                if not objdump_lines:
-                    log.warning("Source lines info is not found")
-            with StageReporter("Process assembly lines"):
-                processed_obj_info = self._process_obj_combined(objdump_lines, hidumper_lines, kernel_name)
-        # Case 2: only llvm-objdump is available
-        else:
-            with StageReporter("Disassemble the kernel & retrieve source line mapping"):
-                objdump_lines = self.read_as_text(obj_path, hidumper_path=None, additional_symbols=additional_symbols)
-                assert objdump_lines, "Disassembly info is not found"
-            with StageReporter("Process assembly lines"):
-                processed_obj_info = self._process_obj_default(objdump_lines)
+        with StageReporter("Disassemble the kernel & retrieve source line mapping"):
+            objdump_lines = self.read_as_text(obj_path, additional_symbols=additional_symbols)
+            assert objdump_lines, "Disassembly info is not found"
+        with StageReporter("Process assembly lines"):
+            processed_obj_info = self._process_obj_default(objdump_lines)
         return processed_obj_info

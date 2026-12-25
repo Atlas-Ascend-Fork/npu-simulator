@@ -153,12 +153,6 @@ class BiProfArgParser:
             help="Set strict mode for report generation",
         )
         processing_args.add_argument(
-            "--force-disassembly",
-            action=ArgumentAction.STORE_TRUE,
-            default=False,
-            help="Disable hidumper pattern matching",
-        )
-        processing_args.add_argument(
             "--disable-analyzers",
             action=ArgumentAction.STORE,
             default="",

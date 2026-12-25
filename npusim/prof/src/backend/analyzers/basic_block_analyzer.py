@@ -21,7 +21,6 @@ from typing import Callable, Dict, List, Optional, Tuple
 import bisect
 import sqlite3
 
-from npusim.prof.src.common.utils import get_hidumper_path
 from npusim.prof.src.backend.database import database_handler
 from npusim.prof.src.backend.analyzers.base.analyzer_base import IAnalyzer
 import npusim.prof.src.common.utils as utils
@@ -52,6 +51,16 @@ class BasicBlockAnalyzer(IAnalyzer):
     @staticmethod
     def get_name() -> str:
         return "basic_block"
+
+    @staticmethod
+    def _fetch_source_rows() -> List[sqlite3.Row]:
+        cur = database_handler.execute("""
+        SELECT SourceInstrAddr, SourceInstrText,
+            SourceInstrEncoding
+        FROM SourceInstructions
+        ORDER BY SourceInstrAddr
+        """)
+        return cur.fetchall()
 
     @classmethod
     @functools.lru_cache(maxsize=1)
@@ -97,28 +106,27 @@ class BasicBlockAnalyzer(IAnalyzer):
         return sorted_keys[idx - 1]
 
     def process(self) -> None:
-        # CFG (Control Flow Graph) construction from static disassembly:
-        #
-        # 1. Scan instructions sequentially; a new basic block starts after
-        #    every branch/jump terminator instruction (JUMP, JUMPC, CALL, etc.)
-        # 2. Branch targets (extracted from instruction operands) also start
-        #    BBs.
-        # 3. After identifying all BB starts, compute lengths and names.
-        # 4. Build predecessor/successor edges from jumps and fall-throughs.
-        if get_hidumper_path() is not None:
-            log.debug("Skipping redundant basic block analyzer (hidumper tool is used for disassembling)")
-            return
-        cur = database_handler.execute("""
-        SELECT SourceInstrAddr, SourceInstrText,
-            SourceInstrEncoding
-        FROM SourceInstructions
-        ORDER BY SourceInstrAddr
-        """)
-        # assume that the first analyzed instruction has default instruction
-        # length
+        # CFG construction from static disassembly: identify basic block
+        # starts from terminators and branch targets, compute block names and
+        # lengths, then build jump and fall-through relations.
+        rows = self._fetch_source_rows()
+        source_length = self._scan_source_rows(rows)
+        self._finalize_basic_blocks(source_length)
+        self._insert_basic_blocks()
+        self._insert_jumps()
+        self._append_fallthrough_jumps(rows)
+        self._build_basic_block_relations()
+        self._insert_basic_block_relations()
+
+    def cleanup(self) -> None:
+        self._basic_blocks.clear()
+        self._jumps.clear()
+        self._basic_block_relations.clear()
+
+    def _scan_source_rows(self, rows: List[sqlite3.Row]) -> int:
+        # Assume that the first analyzed instruction has default length.
         prev_instr_length = 4
         prev_instr_addr = None
-        rows = cur.fetchall()
         source_length = 0
         for row in rows:
             addr = int(row["SourceInstrAddr"])
@@ -128,58 +136,39 @@ class BasicBlockAnalyzer(IAnalyzer):
             bb_start_address = addr + instr_length
             source_length = max(source_length, bb_start_address)
 
-            # Traverse all instruction and create a new basic block each time
-            # when branch/jump instruction is met
+            # Start a new basic block after every branch/jump terminator.
             if prev_instr_addr is None:
                 self.insert_bb(addr)
                 prev_instr_addr = -prev_instr_length
             if addr < prev_instr_addr + prev_instr_length:
-                # This instruction overlaps with previous (multi-word
-                # instruction encoding like VF_SIMT = 8 bytes).
-                # Skip the continuation word.
+                # Skip continuation words of multi-word instructions.
                 continue
             if instr_name in self.get_terminator_instrs():
                 self.insert_bb(bb_start_address)
             prev_instr_length = instr_length
             prev_instr_addr = addr
 
-            # Process specific branch/jump instructions
-            # To build up new basic blocks that are judging only
-            # by instruction names
-            # e.g. build a new basic block in a place where offset
-            if instr_name in self._branch_instr_processors.keys():
+            # Branch targets discovered from instruction operands also start BBs.
+            if instr_name in self._branch_instr_processors:
                 self._branch_instr_processors[instr_name](row)
+        return source_length
+
+    def _finalize_basic_blocks(self, source_length: int) -> None:
         sorted_bb_start = sorted(self._basic_blocks)
         # Assign sequential names: "Basic Block 0", "Basic Block 1", ...
-        for idx, k in enumerate(sorted_bb_start):
-            self._basic_blocks[k].name = f"Basic Block {idx}"
+        for idx, key in enumerate(sorted_bb_start):
+            self._basic_blocks[key].name = f"Basic Block {idx}"
 
         # Compute block lengths: each block ends where the next one begins.
         # Last block ends at the highest instruction address + its length.
-        for idx, k in enumerate(sorted_bb_start[:-1]):
+        for idx, key in enumerate(sorted_bb_start[:-1]):
             bb_start = sorted_bb_start[idx]
             bb_end = sorted_bb_start[idx + 1]
-            self._basic_blocks[k].length = bb_end - bb_start
+            self._basic_blocks[key].length = bb_end - bb_start
         self._basic_blocks[sorted_bb_start[-1]].length = source_length - sorted_bb_start[-1]
 
-        # Finally, store all basic block information to the database
-        self._insert_basic_blocks()
-
-        # Store jumps information:
-        # - Source instruction address
-        # - Potential jump destination (for both conditional and
-        # unconditional branches)
-        self._insert_jumps()
-
-        # Handle basic blocks where there is no terminator instruction (by ISA
-        # definition). E.g. basic blocks that end with computation or
-        # load/store instruction without an explicit jump anywhere else
-        # This needs to be done, because even though there is no explicit jump
-        # current basic block has the next basic block as its successor,
-        # the next basic block has current basic block as a predecessor
-        # Fall-through edges: when a basic block ends with a non-terminator
-        # instruction, execution flows to the next block implicitly.
-        # Add a virtual jump edge to capture this in the CFG.
+    def _append_fallthrough_jumps(self, rows: List[sqlite3.Row]) -> None:
+        # Add fall-through edges for basic blocks without an explicit terminator.
         last_instr = None
         for row in rows:
             addr = int(row["SourceInstrAddr"])
@@ -187,13 +176,11 @@ class BasicBlockAnalyzer(IAnalyzer):
                 text = last_instr["SourceInstrText"]
                 instr_name = text.split(" ")[0]
             if addr in self._basic_blocks and last_instr and instr_name not in self.get_terminator_instrs():
-                # Previous instruction was a final instruction in basic block
                 prev_bb = self.get_bb_start_pos(last_instr["SourceInstrAddr"])
                 self._jumps.append((prev_bb, addr))
             last_instr = row
 
-        # Build basic block relations mapping to get
-        # basic blocks' predecessors and successors
+    def _build_basic_block_relations(self) -> None:
         errors_detected = False
         for jump_start, jump_end in list(set(self._jumps)):
             start_bb = self.get_bb_start_pos(jump_start)
@@ -203,14 +190,6 @@ class BasicBlockAnalyzer(IAnalyzer):
             self._basic_block_relations.append((start_bb, jump_end))
         if errors_detected:
             log.warning("Broken basic block mapping is detected, CFG may be not accurate")
-
-        # Store basic block relations information
-        self._insert_basic_block_relations()
-
-    def cleanup(self) -> None:
-        self._basic_blocks.clear()
-        self._jumps.clear()
-        self._basic_block_relations.clear()
 
     def _process_jump(self, row: sqlite3.Row) -> None:
         addr = int(row["SourceInstrAddr"])

@@ -112,16 +112,6 @@ def get_pyinstaller_path():
     return getattr(sys, "_MEIPASS")
 
 
-def get_hidumper_path() -> Optional[str]:
-    path = shutil.which("hidumper")
-    if path is None and is_in_pyinstaller_env():
-        biprof_dir = os.path.dirname(sys.executable)
-        hidumper_path = os.path.join(biprof_dir, "hidumper")
-        if os.path.isfile(hidumper_path):
-            path = hidumper_path
-    return path
-
-
 class Tool:
     def __init__(self, name: str) -> None:
         tool_path = shutil.which(name)
