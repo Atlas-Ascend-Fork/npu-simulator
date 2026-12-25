@@ -14,7 +14,7 @@
 # limitations under the License.
 
 import re
-from typing import Any, Dict
+from typing import Dict
 
 from npusim.prof.src.common.biprof_enum import ArchName, CoreType, InstrType
 from npusim.prof.src.common.biprof_enum import MemoryType
@@ -34,32 +34,6 @@ CONTRACT_ARCH_ALIASES: Dict[str, ArchName] = {
     "ascend950pr_9599": ArchName.V100,
     "v100": ArchName.V100,
 }
-
-
-def get_arch_instr_pattern_map() -> Dict[Any, Any]:
-    info_pat = r"\[info\]"
-    tick_pat = r"\[(?P<tick>[0-9]+)\]"
-    pc_pat = r"\(PC: (?P<pc>0x[0-9a-f]+)\)"
-    pipe_pat = r"(?P<pipe>[A-Z0-3]+)"
-    enc_pat = r"\(Binary: (?P<encoding>0x[0-9a-f ]+)\)"
-    name_pat = r"(?P<name>\w+)"
-    params_pat = r"(?P<params>.*)"
-    id_pat = r"\(ID: (?P<id>[0-9]+)\)"
-    trigger_pipe = (
-        r"(?P<trigger_pipe_params>.*PIPE:"
-        r"(?P<source_pipe>[a-zA-Z0-3]+),"
-        r"\s+TRIGGER PIPE:"
-        r"(?P<trigger_pipe>[a-zA-Z0-3]+).*)"
-    )
-
-    return {
-        ArchName.V100: re.compile(
-            rf"^{info_pat}\s+{tick_pat}\s+"
-            rf"{pc_pat}\s+{pipe_pat}\s+:\s+"
-            rf"{enc_pat}\s+{id_pat}\s+{name_pat}"
-            rf"\s+({trigger_pipe}|{params_pat})\s*$"
-        ),
-    }
 
 
 execution_end_pattern = re.compile(
@@ -134,7 +108,6 @@ memory_size_map = {
 }
 
 BYTES_IN_GB = 1024 * 1024 * 1024
-KB_IN_GB = BYTES_IN_GB / 1024
 
 # We treat 1 tick as 1 nanosecond.
 # Since Chrome Tracing requires timestamps in microseconds,

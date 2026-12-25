@@ -385,5 +385,5 @@ class ElfObjectReader:
             objdump_lines = self.read_as_text(obj_path, additional_symbols=additional_symbols)
             assert objdump_lines, "Disassembly info is not found"
         with StageReporter("Process assembly lines"):
-            processed_obj_info = self._process_obj_default(objdump_lines)
-        return processed_obj_info
+            sections, source_files, source_lines, instructions, debug_info, _ = self._read_objdump_lines(objdump_lines)
+        return ProcessedObjData(sections, source_files, source_lines, instructions, debug_info)

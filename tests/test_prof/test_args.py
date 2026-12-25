@@ -93,6 +93,11 @@ class BiProfArgParserContractTests(unittest.TestCase):
             self.assertTrue(parsed.call_stack)
             self.assertEqual(parsed.core_id, "all")
 
+    def test_legacy_window_options_in_biprof_opts_are_accepted(self):
+        os.environ["BIPROF_OPTS"] = "--sliding-window 16 --sliding-window-vec 32 --call-stack"
+        parsed = self._parse(["report", "--input-db", "kernel.db"])
+        self.assertTrue(parsed.call_stack)
+
     def test_input_db_is_required(self):
         with self.assertRaises(SystemExit):
             BiProfArgParser().parse(["report", "-o", "/tmp/out"])

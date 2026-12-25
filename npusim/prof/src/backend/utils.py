@@ -73,12 +73,6 @@ class ChromeTracingUtils:
         return f"{value}%"
 
     @classmethod
-    def hex_or_none(cls, value: Optional[int]) -> Optional[str]:
-        if value is None:
-            return None
-        return hex(value)
-
-    @classmethod
     def round_or_none(cls, value: Optional[Rational], ndigits: int) -> Optional[float]:
         if value is None:
             return None

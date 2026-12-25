@@ -14,7 +14,6 @@
 # limitations under the License.
 
 import logging as log
-import glob
 import sqlite3
 from dataclasses import dataclass
 from typing import List, Dict
@@ -52,9 +51,6 @@ class MetricGroup:
     def get_total_metrics(self) -> int:
         return len(self.metrics)
 
-    def get_db_name(self) -> str:
-        return self.db_name
-
     def get_table_name(self) -> str:
         return self.table_name
 
@@ -83,10 +79,6 @@ class ArchDiagramMetricGroup:
         ret += self.get_data_from_db(self._metric_group.db_name, metrics)
         ret += self.calculate_metrics(metrics)
         return ret
-
-    def find_db(self, input_dir: str) -> list:
-        db_files = glob.glob(f"{input_dir}/**/{self._metric_group.db_name}", recursive=True)
-        return db_files
 
     def connect_to_db(self, db: str) -> int:
         if db != "":

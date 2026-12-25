@@ -243,11 +243,6 @@ def get_param_value(param_name: str, instr_params: str) -> Optional[str]:
     return None
 
 
-# Prepends char to make the string length divisable by n
-def prepend_for_len_divisibility(value: str, n: int, char="0"):
-    return value.rjust((len(value) + n - 1) // n * n, char)
-
-
 # Example input: 0x12345678
 # Example output (if bytes are hex-represented): 78 56 34 12
 def hex_to_bytearray_reversed(hex_str: str) -> bytearray:

@@ -74,20 +74,6 @@ class DatabaseHandler:
         res.row_factory = sqlite3.Row  # type:ignore
         return res
 
-    def executemany_by_chunks(
-        self, query: str, params: Union[Dict, Sequence] = (), chunk_size: int = 100_000
-    ) -> sqlite3.Cursor:
-        if self.__cursor is None:
-            raise RuntimeError("DB not connected!")
-        if self.__connection is None:
-            raise RuntimeError("DB not connected!")
-        for i in range(0, len(params), chunk_size):
-            self.__cursor.execute("BEGIN")
-            res = self.__cursor.executemany(query, params[i : i + chunk_size])
-            self.__connection.commit()
-        res.row_factory = sqlite3.Row  # type:ignore
-        return res
-
     def iter_rows(
         self, query: str, params: Union[Dict, Sequence] = (), batch_size: int = 10_000
     ) -> Iterator[sqlite3.Row]:

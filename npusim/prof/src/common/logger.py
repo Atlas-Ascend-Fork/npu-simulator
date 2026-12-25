@@ -20,13 +20,9 @@ from typing import List
 class FinalLogger:
     def __init__(self) -> None:
         self.general_info_msg: List[str] = []
-        self.kernel_info_msg: List[str] = []
 
     def add_general_info(self, message: str) -> None:
         self.general_info_msg.append(message)
-
-    def add_kernel_info(self, message: str) -> None:
-        self.kernel_info_msg.append(message)
 
     def report(self, return_code: int = 0) -> None:
         if return_code == 0:
@@ -36,7 +32,6 @@ class FinalLogger:
         log.info("=" * 20)
         for message_group, group_name in [
             (self.general_info_msg, "Report INFO"),
-            (self.kernel_info_msg, "Functions INFO"),
         ]:
             if len(message_group) != 0:
                 log.info(group_name)

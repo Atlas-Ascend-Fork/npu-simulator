@@ -28,20 +28,6 @@ class ArchName(str, Enum):
 user_visible_archs = list(ArchName)
 
 
-class InstrUnit(Enum):
-    SCALAR = auto()
-    VEC = auto()
-    CUBE = auto()
-    MTE = auto()
-    FIXP = auto()
-    SIMT = auto()
-    ALL = 50
-    NOT_AVAILABLE = auto()
-
-    def __str__(self) -> str:
-        return str(self.name)
-
-
 class InstrQueueType(Enum):
     SCALAR = auto()
     CUBE = auto()

@@ -423,13 +423,6 @@ class CallStackAnalyzer(IAnalyzer):
                 res.extend(instrs)
         return res
 
-    def get_vector_instrs(self) -> List[AssemblyLine]:
-        res = []
-        for func, instrs in self.assembly_lines.items():
-            if not self.is_scalar_function(func):
-                res.extend(instrs)
-        return res
-
     def run_symbolizer(self, root_func: int, top_name: str, instrs: List[AssemblyLine]) -> bool:
         self.current_instrs = {i.addr: i for i in instrs}
         stacks = self.generate_stack()

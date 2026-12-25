@@ -411,8 +411,8 @@ class Ascend950MemoryHeatmapAnalyzer(IAnalyzer):
         )
 
     def _store_cells(self, rows: List[Tuple]) -> None:
-        # executemany_by_chunks opens its own transaction, which clashes with
-        # the one already in flight by the time an analyzer runs.
+        # The analyzer runs inside an existing transaction, so insert chunks
+        # with executemany directly instead of starting a nested transaction.
         for start in range(0, len(rows), self.CHUNK_SIZE):
             database_handler.executemany(
                 """
