@@ -19,7 +19,7 @@ files. No collection category supplies missing debug information.
 | Base report (always enabled) | `instr,ccu,simt,spr` | Instructions/metadata, `DispatchTime`, `SIMTRegisterRead`, `SprWriteEvents`; matching device ELF/DWARF for source correlation | Base analyses, overall scalar IPC, queue/dispatch statistics, SIMT GM address metrics, SPR annotations and Source/Assembly tables |
 | `scalar-ipc` | Covered by the base report | Instruction timing and dispatch times when available | Compatibility feature name for overall scalar IPC in `KernelInfo` |
 | `vec-ipc` | `instr` | Timing and instruction groups within each vector-function invocation | Aggregate IPC in `VfIPC` and `VfSimtIPC` |
-| `simd-perf` | `instr,pmu` | `VfPMUValues`, `VfPMUMetrics`, `VfPMUSummary` and their aggregation views | `VfPMUAnalyzer`; VF/subcore top-down metrics |
+| `simd-perf` | `instr,pmu` | `VfPMUValues`, `VfPMUMetrics`, `VfPMUSummary` and their aggregation views | `VfPMUAnalyzer`; VF/subcore top-down metrics, `VfPMUExecInstructions` and integer `SourceLineMetrics` VFCALL counts on mapped VF/VFI call lines |
 | `simd-sampling` | `instr,simd` | `SIMDSamplingStats`, `SIMDStallReasonTypes`, instruction IDs; object/DWARF for source labels | SIMD sampling stall statistics / timeline |
 | `memory-utilization` | `instr,mem` | Local `MemoryRWAccesses`, joined to instructions | Memory utilization states and memory heatmap layout/cells |
 | `roofline` | `instr,ub` | Instruction-derived compute/DMA/SIMT facts; `UbRwStatistics` for UB traffic; object function boundaries | `Roofline*` tables and their CSV exports |

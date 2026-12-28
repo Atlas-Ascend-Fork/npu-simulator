@@ -375,7 +375,11 @@ SELECT  DebugInfo.DebugInfoId AS DebugInfoId,
         SUM(SyncStalls.SyncStall) As SyncStall,
         SUM(InstrFetchStalls.InstrFetchStall) As InstrFetchStall,
         SUM(PipeSamples.PipeActive) AS PipeActive,
-        SIMDStallsByLine.StallsJson AS SIMDStallsJson
+        SIMDStallsByLine.StallsJson AS SIMDStallsJson,
+        VfSourceLine.VfCallRetired AS VfCallRetired,
+        VfSourceLine.VfCallFrontendBound AS VfCallFrontendBound,
+        VfSourceLine.VfCallBackendVecBound AS VfCallBackendVecBound,
+        VfSourceLine.VfCallBackendAsuBound AS VfCallBackendAsuBound
 FROM SourceInstructions
 INNER JOIN ExecutedInstructions ON
            ExecutedInstructions.SourceInstrAddr=SourceInstructions.SourceInstrAddr
@@ -419,6 +423,9 @@ ON        ExecutedInstructions.ExecInstrId = PipeSamples.ExecInstrId
 LEFT JOIN SIMDStallsByLine
 ON        SIMDStallsByLine.SourceFileId = DebugInfo.SourceFileId
 AND       SIMDStallsByLine.DebugInfoLineNum = DebugInfo.DebugInfoLineNum
+LEFT JOIN VfPMUSourceLineMetrics AS VfSourceLine
+ON        VfSourceLine.SourceFileId = DebugInfo.SourceFileId
+AND       VfSourceLine.DebugInfoLineNum = DebugInfo.DebugInfoLineNum
 GROUP BY  DebugInfo.SourceFileId, DebugInfo.DebugInfoLineNum;
 
 DROP VIEW IF EXISTS InstrTypeHistCount;

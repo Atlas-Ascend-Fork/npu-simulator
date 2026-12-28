@@ -66,6 +66,8 @@ DROP TABLE IF EXISTS SprInfoPerInstr;
 DROP TABLE IF EXISTS CriticalPath;
 DROP TABLE IF EXISTS SIMDStallsByAddr;
 DROP TABLE IF EXISTS SIMDStallsByLine;
+DROP TABLE IF EXISTS VfPMUExecInstructions;
+DROP TABLE IF EXISTS VfPMUSourceLineMetrics;
 DROP TABLE IF EXISTS VfPMUSynthTypes;
 DROP TABLE IF EXISTS VfPMUSynthValuesPerSubcore;
 DROP TABLE IF EXISTS VfPMUSynthValuesPerVf;
@@ -456,6 +458,24 @@ CREATE TABLE SIMDStallsByLine(
     SourceFileId INTEGER,
     DebugInfoLineNum INTEGER,
     StallsJson TEXT NOT NULL
+);
+
+-- Core and subcore are available through ExecutedInstructions.
+CREATE TABLE VfPMUExecInstructions(
+    ExecInstrId INTEGER PRIMARY KEY,
+    VfId INTEGER NOT NULL,
+    FOREIGN KEY (ExecInstrId) REFERENCES ExecutedInstructions (ExecInstrId)
+);
+
+-- Raw Vector L1 slot counts summed by the source line of the VF/VFI call.
+CREATE TABLE VfPMUSourceLineMetrics(
+    SourceFileId INTEGER NOT NULL,
+    DebugInfoLineNum INTEGER NOT NULL,
+    VfCallRetired INTEGER,
+    VfCallFrontendBound INTEGER,
+    VfCallBackendVecBound INTEGER,
+    VfCallBackendAsuBound INTEGER,
+    PRIMARY KEY (SourceFileId, DebugInfoLineNum)
 );
 
 -- VfPMU synthetic (computed) counter types — dictionary of the top-down

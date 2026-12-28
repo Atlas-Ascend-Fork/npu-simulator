@@ -169,6 +169,7 @@ underlying execution tables; filtering the already aggregated view is insufficie
 | `ScalarIPC`, `ExecIPC`, `LdStIPC`, `BranchIPC` | AVG rounded to 2 decimals | Not columns of this view | Aggregate IPC from VF and VF_SIMT invocations in `IPCAsmMetrics` |
 | `Active`, `Stall`, `EmptyTicks`, `MemoryStall`, `ExecutionStall`, `QueueFullStall`, `SyncStall`, `InstrFetchStall`, `PipeActive` | SUM | SUM | Producer sampling/stall counters; not interchangeable with measured instruction duration |
 | `SIMDStallsJson` | `SIMDStallsByAddr.StallsJson` | `SIMDStallsByLine.StallsJson` | Serialized reason-to-value object; parse as JSON |
+| `VfCallRetired`, `VfCallFrontendBound`, `VfCallBackendVecBound`, `VfCallBackendAsuBound` | Not columns of this view | `VfPMUSourceLineMetrics` per-line integer Vector L1 PMU counts | Raw issue-slot counts on the `VF`/`VFI` call line; `NULL` means no per-line counts are available |
 
 `CacheLineCount`, `CacheLineUtilization` and `MemAccessStride` are produced by
 BiProf's base SIMT memory analyzer from a recording that includes `instr,simt`.
@@ -181,6 +182,30 @@ Both views also expose location columns. `AsmMetrics` additionally has
 `InstrName`, `Pipe` and `CallStackId`. `InstrName` is the stored
 instruction text, which can include operands; it is not always a bare mnemonic.
 Use `SourceInstructions` for encoding and section identity.
+
+With `simd-perf`, `VfPMUAnalyzer` links each unique PMU VF sample to its
+`VF`/`VFI` execution in `VfPMUExecInstructions`, then exports per-line integer
+Vector L1 counts on `SourceLineMetrics` through `VfPMUSourceLineMetrics`.
+For each linked VF/VFI call, the four raw integer L1 counts are computed
+directly from raw per-VF PMU deltas (`VfPMUDeltasViewPerVf`): `retired` from
+`c_slot_idu_disp_total`, `frontend_bound` from
+`max(0, c_slot_idu_not_disp.fe_bound - c_cycle_send_stall × 6)`,
+`backend_vec_bound` from `vec_stall + fe_bound - frontend_bound`, and
+`backend_asu_bound` from `c_slot_idu_not_disp.asu_busy`. The counts are
+attached to the source line of the `VF`/`VFI` call instruction
+(`ExecutedInstructions.SourceInstrAddr → SourceInstructions → DebugInfo`) and
+summed per `(FileId, LineNum)` across all calls on that line. `VF_SIMT` calls
+have no PMU mapping and contribute nothing.
+The analyzer reads the per-VF deltas once. It sums integer counts without
+normalizing, rounding or distributing them over the VF body. Only lines with
+at least one positive total get a `VfPMUSourceLineMetrics` row. All other
+lines have `NULL` in all four `SourceLineMetrics` columns, including when
+`simd-perf` is disabled. The normalized per-subcore values are not substituted
+for missing raw counts. The four `INTEGER` columns are
+`VfCallRetired`, `VfCallFrontendBound`,
+`VfCallBackendVecBound` and `VfCallBackendAsuBound` in that order after
+`SIMDStallsJson`. See [vf_pmu_source_line_metrics.md](vf_pmu_source_line_metrics.md)
+for the full mapping description.
 
 Heat normalization is `ln(0.5 * TickCount + 1) / ln(0.5 * instrs_time_sum + 1)`;
 `instrs_time_sum` comes from `KernelInfo`. Handle missing/zero denominators and

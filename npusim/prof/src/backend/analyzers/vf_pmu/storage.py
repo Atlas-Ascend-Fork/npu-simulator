@@ -32,6 +32,7 @@ synthetics. Stripping the prefix for display is the caller's job
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from npusim.prof.src.backend.analyzers.vf_pmu.metrics import (
+    IDU_WIDTH,
     METRICS,
     MetricScope,
     scope_of,
@@ -41,6 +42,7 @@ from npusim.prof.src.backend.database import database_handler
 # Keyed by (CoreId, CoreTypeId) and (CoreId, CoreTypeId, VfId).
 SubcoreKey = Tuple[int, int]
 VfKey = Tuple[int, int, int]
+VfDeltas = Dict[VfKey, Dict[str, int]]
 
 _INDEX_NAME = "idx_vfpmuvalues_core_vf"
 
@@ -127,21 +129,17 @@ def fetch_all_subcore_metrics() -> Dict[SubcoreKey, Dict[str, float]]:
     return result
 
 
-def fetch_all_vf_deltas() -> Dict[VfKey, Dict[str, float]]:
-    """Per-VF deltas of the cumulative counters, for every VF.
-
-    One query rather than one per subcore: the analyzer needs all of them
-    anyway, and one round trip is simpler.
-    """
+def fetch_all_vf_deltas() -> VfDeltas:
+    """Keep the helper's integer deltas exact for both consumers of this query."""
     rows = database_handler.execute("""
         SELECT CoreId, CoreTypeId, VfId, MetricName, MetricDelta
         FROM VfPMUDeltasViewPerVf
         ORDER BY CoreId, CoreTypeId, VfId
-    """).fetchall()
-    result: Dict[VfKey, Dict[str, float]] = {}
+    """)
+    result: VfDeltas = {}
     for row in rows:
         key = (row["CoreId"], row["CoreTypeId"], row["VfId"])
-        result.setdefault(key, {})[row["MetricName"]] = float(row["MetricDelta"])
+        result.setdefault(key, {})[row["MetricName"]] = row["MetricDelta"]
     return result
 
 
@@ -367,6 +365,101 @@ def save_vf_synth_values(
     """,
         payload,
     )
+
+
+def save_vf_exec_instructions() -> None:
+    """Link unique PMU samples to SIMD calls on the same core and subcore."""
+    database_handler.execute("DELETE FROM VfPMUExecInstructions")
+    database_handler.execute("""
+        WITH samples AS (
+            SELECT CoreId, CoreTypeId, VfId, VfSystemTicks,
+                   COUNT(*) OVER (PARTITION BY CoreId, CoreTypeId, VfId) AS IdCount,
+                   COUNT(*) OVER (PARTITION BY CoreId, CoreTypeId, VfSystemTicks) AS TickCount
+            FROM VfPMUSummary
+        ), calls AS (
+            SELECT ExecInstrId, ExecInstrCoreId, CoreTypeId, ExecInstrTickEnd,
+                   COUNT(*) OVER (
+                       PARTITION BY ExecInstrCoreId, CoreTypeId, ExecInstrTickEnd
+                   ) AS TickCount
+            FROM ExecutedInstructions
+            WHERE ExecInstrName IN ('VF', 'VFI')
+        )
+        INSERT INTO VfPMUExecInstructions (ExecInstrId, VfId)
+        SELECT c.ExecInstrId, s.VfId
+        FROM samples AS s
+        JOIN calls AS c
+          ON c.ExecInstrCoreId = s.CoreId AND c.CoreTypeId = s.CoreTypeId
+         AND c.ExecInstrTickEnd = s.VfSystemTicks
+        WHERE s.IdCount = 1 AND s.TickCount = 1 AND c.TickCount = 1
+    """)
+
+
+def _raw_l1_counts(raw: Dict[str, int]) -> Tuple[int, int, int, int]:
+    """Return raw integer Vector L1 counts from one VF's raw PMU deltas."""
+    retired = raw.get("c_slot_idu_disp_total", 0)
+    fe_bound = raw.get("c_slot_idu_not_disp.fe_bound", 0)
+    send_stall = raw.get("c_cycle_send_stall", 0)
+    vec_stall = raw.get("c_slot_idu_not_disp.vec_stall", 0)
+    asu_busy = raw.get("c_slot_idu_not_disp.asu_busy", 0)
+    frontend = max(0, fe_bound - send_stall * IDU_WIDTH)
+    backend_vec = vec_stall + fe_bound - frontend
+    return retired, frontend, backend_vec, asu_busy
+
+
+def _fetch_vf_call_source_lines():
+    """Return mapped VF/VFI calls with the source line of the call marker."""
+    return database_handler.execute("""
+        SELECT e.ExecInstrCoreId AS CoreId, e.CoreTypeId AS CoreTypeId,
+               m.VfId, d.SourceFileId AS FileId, d.DebugInfoLineNum AS LineNum
+        FROM VfPMUExecInstructions AS m
+        JOIN ExecutedInstructions AS e
+          ON e.ExecInstrId = m.ExecInstrId
+        JOIN SourceInstructions AS si
+          ON si.SourceInstrAddr = e.SourceInstrAddr
+        JOIN DebugInfo AS d
+          ON d.DebugInfoId = si.DebugInfoId
+        WHERE d.SourceFileId IS NOT NULL AND d.DebugInfoLineNum > 0
+    """).fetchall()
+
+
+def _sum_vf_source_lines(rows, vf_deltas):
+    """Sum raw L1 counts per source line across all mapped VF/VFI calls."""
+    accum = {}
+    for row in rows:
+        key = (row["CoreId"], row["CoreTypeId"], row["VfId"])
+        raw = vf_deltas.get(key)
+        if raw is None:
+            continue
+        counts = _raw_l1_counts(raw)
+        line = (row["FileId"], row["LineNum"])
+        values = accum.setdefault(line, [0, 0, 0, 0])
+        for index, value in enumerate(counts):
+            values[index] += value
+    payload = []
+    for (file_id, line_num), values in accum.items():
+        if any(value > 0 for value in values):
+            payload.append((file_id, line_num, values[0], values[1], values[2], values[3]))
+    return payload
+
+
+def save_vf_source_line_metrics(vf_deltas: VfDeltas) -> None:
+    """Expose raw Vector L1 PMU counts on the VF/VFI call source line."""
+    database_handler.execute("DELETE FROM VfPMUSourceLineMetrics")
+    rows = _fetch_vf_call_source_lines()
+    if not rows:
+        return
+    payload = _sum_vf_source_lines(rows, vf_deltas)
+    if payload:
+        database_handler.executemany(
+            """
+            INSERT INTO VfPMUSourceLineMetrics
+                (SourceFileId, DebugInfoLineNum,
+                 VfCallRetired, VfCallFrontendBound,
+                 VfCallBackendVecBound, VfCallBackendAsuBound)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            payload,
+        )
 
 
 # Convenience for callers that only want the per-VF hierarchy names.

@@ -56,6 +56,19 @@ class VfPMUAnalyzer(IAnalyzer):
     def get_name() -> str:
         return "vf_pmu_topdown_analyzer"
 
+    def process(self) -> None:
+        name_to_id = storage.register_synth_types()
+        storage.make_indexes()
+        try:
+            storage.save_vf_exec_instructions()
+            self._process_subcores(name_to_id)
+            vf_deltas = storage.fetch_all_vf_deltas()
+            self._process_vfs(name_to_id, vf_deltas)
+            storage.save_vf_source_line_metrics(vf_deltas)
+            database_handler.commit()
+        finally:
+            storage.drop_indexes()
+
     def _log_subcore(
         self,
         core_id: int,
@@ -128,28 +141,19 @@ class VfPMUAnalyzer(IAnalyzer):
                 values_for_scope(values, MetricScope.SUBCORE),
             )
 
-    def _process_vfs(self, name_to_id: Dict[str, int]) -> None:
+    def _process_vfs(self, name_to_id: Dict[str, int], vf_deltas: storage.VfDeltas) -> None:
         # VF_REQUIRED is the transitive closure of the per-VF metrics: a
         # per-VF node may depend on a subcore-only intermediate, so the
         # closure is wider than the scope. values_for_scope() then trims the
         # intermediates back out before persisting.
         batch: List[Tuple[storage.VfKey, Dict[str, float]]] = []
-        for key, delta in storage.fetch_all_vf_deltas().items():
+        for key, delta in vf_deltas.items():
             if not delta:
                 continue
             core_id, ct_id, vf_id = key
-            raw_used, values = evaluate(delta, VF_REQUIRED)
+            # Preserve the synthetic evaluator's float inputs without rounding the raw line counts.
+            raw_used, values = evaluate({name: float(value) for name, value in delta.items()}, VF_REQUIRED)
             vf_values = values_for_scope(values, MetricScope.VF)
             self._log_vf(core_id, ct_id, vf_id, raw_used, values)
             batch.append((key, vf_values))
         storage.save_vf_synth_values(name_to_id, batch)
-
-    def process(self) -> None:
-        name_to_id = storage.register_synth_types()
-        storage.make_indexes()
-        try:
-            self._process_subcores(name_to_id)
-            self._process_vfs(name_to_id)
-            database_handler.commit()
-        finally:
-            storage.drop_indexes()
